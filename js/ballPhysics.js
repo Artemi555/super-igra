@@ -84,7 +84,7 @@ export class BallPhysics {
     this._options = {
       spawn: { x: ballConfig.spawnX ?? 1.6, z: 0 },
       postRadius: pitchDimensions?.goal?.postRadius ?? 0.09,
-      boardOffset: 2.2,
+      boardOffset: 0.15,
       boardWallHeight: 0.9,
       boardPhysicsHeight: 8, // апгрейд: физические стены выше визуальных бордов
       ...options,
@@ -184,11 +184,12 @@ export class BallPhysics {
           boardOptions,
         );
       }
-      // Пробка за створами: мяч над перекладиной упирается в торцевую стену
+      // Пробка за створами: мяч над перекладиной упирается в стенку ЗА сеткой
       // и падает обратно (в сетку или в игру), а не улетает за стадион.
+      // Стоит за линией ворот на глубине сетки, а не на самой линии.
       this._cuboid(
         { x: 0.15, y: physH / 2, z: goalHalfW },
-        { x: sx * boardX, y: physH / 2, z: 0 },
+        { x: sx * (dims.halfLength + dims.goal.depth + 0.35), y: physH / 2, z: 0 },
         boardOptions,
       );
     }

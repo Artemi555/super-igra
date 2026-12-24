@@ -100,7 +100,9 @@ describe('TASK 06 — удар и независимость от игрока',
 
 describe('TASK 06 — борды и ворота', () => {
   it('мяч отскакивает от борда и не проходит сквозь него', () => {
-    physics.reset({ x: 0, y: CONFIG.ball.radius, z: 13.8 });
+    // Борды стоят прямо по линиям поля: внутренняя грань — на линии (halfWidth)
+    const line = CONFIG.pitch.width / 2;
+    physics.reset({ x: 0, y: CONFIG.ball.radius, z: line - 1.5 });
     physics.setVelocity({ x: 0, y: 0, z: 6 });
     let maxZ = -Infinity;
     for (let i = 0; i < 70; i++) {
@@ -108,8 +110,9 @@ describe('TASK 06 — борды и ворота', () => {
       physics.update(1 / 60);
       maxZ = Math.max(maxZ, physics.getPosition().z);
     }
-    assert.ok(maxZ < 14.95, `макс. z=${maxZ} (борд на 15.2)`);
-    assert.ok(physics.getPosition().z < 14, 'мяч вернулся от борда');
+    assert.ok(maxZ < line + CONFIG.ball.radius + 0.2,
+      `макс. z=${maxZ.toFixed(2)} (грань борда на линии ${line})`);
+    assert.ok(physics.getPosition().z < line - 0.5, 'мяч вернулся от борда');
   });
 
   it('мяч не проходит сквозь стойку ворот', () => {

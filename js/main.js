@@ -22,6 +22,7 @@ import { PlayerMovement } from './playerMovement.js';
 import { DribbleController } from './dribbleController.js';
 import { PassController } from './passController.js';
 import { ShotController } from './shotController.js';
+import { TackleController } from './tackleController.js';
 import { PlayerAI } from './playerAI.js';
 import { PlayerSwitcher } from './playerSwitcher.js';
 import { GoalkeeperAI } from './goalkeeperAI.js';
@@ -155,6 +156,12 @@ async function boot() {
         onShot: (result) => console.info(`[FOOTBALL SZN] удар (${entity.name})`, result),
       },
     );
+
+    // Отборы/подкаты (апгрейд-3): контроллер попыток + таймеры земли/рывка
+    entity.tackle = new TackleController(ballPhysics, CONFIG.tackle);
+    entity.downTimer = 0;
+    entity.dashTimer = 0;
+    entity.dashDir = null;
 
     // Вратари — отдельный ИИ (TASK 15), остальные — PlayerAI (TASK 12–14)
     entity.ai = role === 'gk'
@@ -555,7 +562,12 @@ async function boot() {
               .map((other) => ({ id: other.id, role: other.role, position: other.movement.state.position })),
             opponents: entities
               .filter((other) => other.team !== entity.team)
-              .map((other) => ({ id: other.id, role: other.role, position: other.movement.state.position })),
+              .map((other) => ({
+                id: other.id,
+                role: other.role,
+                position: other.movement.state.position,
+                velocity: other.movement.state.velocity,
+              })),
             supportIndex: supporterIds.indexOf(entity.id),
             incomingPass: incomingPass && clock.elapsed <= incomingPass.expiresAt
               ? { targetId: incomingPass.targetId, team: incomingPass.team }
@@ -571,6 +583,17 @@ async function boot() {
           sprint = false;
         }
 
+        // На земле (промах подкатом/спотыкание) — без движения; в рывке
+        // подката — по инерции заданного направления (апгрейд-3)
+        if (entity.downTimer > 0) {
+          entity.downTimer -= dt;
+          move = { x: 0, z: 0 };
+          sprint = false;
+        } else if (entity.dashTimer > 0) {
+          entity.dashTimer -= dt;
+          if (entity.dashDir) move = entity.dashDir;
+          sprint = true;
+        }
         const moved = entity.movement.update(dt, move, sprint);
 
         // ИИ-вратарь всегда смотрит на мяч (а не по движению стрейфа) — TASK 15
@@ -616,6 +639,7 @@ async function boot() {
       if (ballPlayable) {
         let owner = entities.find((entity) => entity.dribble.hasPossession) ?? null;
         for (const entity of entities) {
+          entity.tackle.update(dt);
           if (owner && entity !== owner) continue;
           if (entity.shot.isPending) continue; // замах удара — пауза ведения
           entity.dribble.update(dt, entity.lastMoved);
@@ -625,6 +649,41 @@ async function boot() {
 
       active.shot.update(dt);
       active.pass.update(dt);
+
+      // Отбор/подкат (апгрейд-3): исполнение исхода TackleController для пары
+      // «отбирающий — носитель». Владение/мяч/таймеры — здесь, вероятности — в контроллере.
+      function executeTackleAttempt(tackler, carrier, type) {
+        const res = tackler.tackle.tryTackle(type, {
+          tacklerState: tackler.lastMoved,
+          carrierState: carrier.lastMoved,
+        });
+        if (!res.attempted) return res;
+        if (type === 'slide') {
+          tackler.dashTimer = 0.32;
+          tackler.dashDir = res.dashDir;
+          const aheadX = Math.sin(tackler.lastMoved.facing);
+          const aheadZ = Math.cos(tackler.lastMoved.facing);
+          const side = Math.sign(aheadZ * res.dashDir.x - aheadX * res.dashDir.z) || 1;
+          tackler.animator.dive(side);
+          if (!res.success) {
+            tackler.downTimer = Math.max(tackler.downTimer, CONFIG.tackle.slideDownTime);
+          }
+        }
+        if (res.success) {
+          carrier.dribble.release();
+          if (type === 'standing') {
+            const vel = ballPhysics.getVelocity();
+            ballPhysics.applyVelocityChange({ x: -vel.x * 0.5, y: 0, z: -vel.z * 0.5 });
+            tackler.dribble.forceAcquire();
+          } else {
+            const vel = ballPhysics.getVelocity();
+            ballPhysics.setVelocity({ x: res.pokeVelocity.x, y: vel.y, z: res.pokeVelocity.z });
+            carrier.downTimer = Math.max(carrier.downTimer, CONFIG.tackle.carrierStumbleTime);
+          }
+          incomingPass = null;
+        }
+        return res;
+      }
 
       // Space — удар, E — пас: оба по фронту нажатия, в ручной позе не срабатывают.
       const shootPressed = snapshot.shoot && !prevShootPressed;
@@ -651,6 +710,15 @@ async function boot() {
         }
       }
 
+      // Без мяча: E — отбор стоя, Space — подкат (апгрейд-3)
+      if (!active.dribble.hasPossession && !manualPose && canActWithBall(matchState.state)) {
+        const carrier = entities.find((e) => e.team !== active.team && e.dribble.hasPossession) ?? null;
+        if (carrier) {
+          if (passPressed) executeTackleAttempt(active, carrier, 'standing');
+          else if (shootPressed) executeTackleAttempt(active, carrier, 'slide');
+        }
+      }
+
       // Атакующий ИИ неуправляемых (TASK 13): намерение из ai.update исполняет main
       for (const entity of entities) {
         if (entity === active || !entity.aiAction || !canActWithBall(matchState.state)) continue;
@@ -659,6 +727,9 @@ async function boot() {
           const goalX = getAttackGoalSide(entity.team) * pitch.dimensions.halfLength;
           const shotResult = entity.shot.tryShoot(entity.lastMoved, { x: goalX - ballNow.x, z: -ballNow.z });
           if (shotResult?.success) noteShot(entity);
+        } else if (entity.aiAction.action === 'tackle') {
+          const carrier = entities.find((e) => e.team !== entity.team && e.dribble.hasPossession) ?? null;
+          if (carrier) executeTackleAttempt(entity, carrier, entity.aiAction.tackleType ?? 'standing');
         } else if (entity.aiAction.type === 'dive') {
           // direction из goalkeeperAI — мировая сторона (знак по Z); корню нужен знак наклона
           const tiltSign = Math.sign(Math.sin(entity.group.rotation.y)) || 1;

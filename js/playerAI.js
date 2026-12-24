@@ -66,6 +66,16 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   jockeyStandOff: 1.15,
   jockeyEngageDistance: 3.5,
   lungeDistance: 2.1,
+  // Апгрейд-3: намерения отборов/подкатов ИИ (исполняет TackleController в main)
+  tackleRangeStanding: 1.5,
+  tackleRangeSlide: 2.6,
+  tackleStandingChance: 0.35,
+  tackleSlideChance: 0.5,
+  tackleStandingCd: 2.2,
+  tackleSlideCd: 4.5,
+  tackleStandingRetry: 0.7,
+  tackleSlideRetry: 1.2,
+  tackleSlideCarrierSpeed: 3.2,
   // Апгрейд-2: роли в решениях, забегания форварда, скорость первого решения
   roleShootRangeMul: Object.freeze({ fwd: 1.3, mid: 1, def: 0.65, gk: 0.8 }),
   rolePassOpennessMul: Object.freeze({ fwd: 0.85, mid: 1, def: 1.2, gk: 1.1 }),
@@ -510,6 +520,8 @@ export class PlayerAI {
     this._id = id;
     this._cfg = mergeCfg(config);
     this._decisionTimer = 0.3; // первое решение — вскоре после получения мяча
+    this._tackleStandingCd = 0;
+    this._tackleSlideCd = 0;
     this._time = 0; // накопленное игровое время экземпляра (для финтов)
     this._feintUntil = 0;
     this._feintCooldownUntil = 0;
@@ -614,6 +626,41 @@ export class PlayerAI {
       }
     } else {
       this._decisionTimer = Math.min(this._decisionTimer, this._cfg.gainDecisionDelay);
+    }
+
+    // Отборы и подкаты ИИ (апгрейд-3): в защитных режимах, когда мяч у
+    // соперника рядом, пробуем отобрать/подкатить по ситуации и кулдауну.
+    // Исполнение и проверка дистанции/шансов — TackleController в main.
+    this._tackleStandingCd -= dt;
+    this._tackleSlideCd -= dt;
+    if (!action && ball?.ownerTeam && ball.ownerTeam !== this._team
+      && ball.ownerId && ball.ownerId !== this._id && (mode === 'press' || mode === 'defend')) {
+      const distToBall = Math.hypot(
+        ball.position.x - state.position.x,
+        ball.position.z - state.position.z,
+      );
+      const carrier = (context.opponents ?? []).find((o) => o.id === ball.ownerId);
+      const carrierSpeed = Math.hypot(carrier?.velocity?.x ?? 0, carrier?.velocity?.z ?? 0);
+      // Бросок на попытку — раз на окно кулдауна, а не каждый кадр: при
+      // неудаче короткая задержка повторного броска, иначе шанс не работает
+      // и ИИ спамит отборами каждый такт в радиусе.
+      if (this._tackleStandingCd <= 0 && distToBall <= this._cfg.tackleRangeStanding) {
+        if (Math.random() < this._cfg.tackleStandingChance) {
+          action = { action: 'tackle', tackleType: 'standing' };
+          this._tackleStandingCd = this._cfg.tackleStandingCd;
+        } else {
+          this._tackleStandingCd = this._cfg.tackleStandingRetry;
+        }
+      } else if (this._tackleSlideCd <= 0 && distToBall <= this._cfg.tackleRangeSlide
+        && distToBall > this._cfg.tackleRangeStanding
+        && carrierSpeed > this._cfg.tackleSlideCarrierSpeed) {
+        if (Math.random() < this._cfg.tackleSlideChance) {
+          action = { action: 'tackle', tackleType: 'slide' };
+          this._tackleSlideCd = this._cfg.tackleSlideCd;
+        } else {
+          this._tackleSlideCd = this._cfg.tackleSlideRetry;
+        }
+      }
     }
 
     const input = computeHomeInput(state, target, {

@@ -100,7 +100,7 @@ describe('TASK 07 — ведение по прямой', () => {
     assert.ok(ballPlayerDistance() < 2.3, `мяч под контролем: ${ballPlayerDistance()} м`);
   });
 
-  it('мяч не приклеен: дистанция игрок–мяч заметно меняется между касаниями', () => {
+  it('мяч прилипает к ногам: дистанция стабильна, при торможении мяч останавливается рядом', () => {
     resetScenario({ x: 1.2, y: CONFIG.ball.radius, z: 0 });
     // Подержать владение, затем замерить разброс дистанции за 2 секунды
     for (let i = 0; i < 60; i++) stepGame({ x: 1, z: 0 });
@@ -112,20 +112,15 @@ describe('TASK 07 — ведение по прямой', () => {
       distances.push(ballPlayerDistance());
     }
     const spread = Math.max(...distances) - Math.min(...distances);
-    assert.ok(spread > 0.08, `дистанция плавает между касаниями: ${spread} м`);
-    assert.ok(Math.max(...distances) < 2.5, 'при этом остаётся под контролем');
+    assert.ok(spread < 0.6, `мяч прилип: дистанция стабильна, разброс ${spread.toFixed(2)} м`);
+    assert.ok(Math.max(...distances) < 1.4,
+      `при этом мяч совсем рядом: max ${Math.max(...distances).toFixed(2)} м`);
 
-    // Сильный признак независимости: игрок резко тормозит — мяч по инерции
-    // катится вперёд, дистанция заметно растёт (при приклеивании она бы замерла).
-    const distanceAtBrake = ballPlayerDistance();
-    let ballOutranPlayer = false;
-    for (let i = 0; i < 30; i++) {
-      const moved = stepGame({ x: 0, z: 0 });
-      if (physics.getSpeed() > moved.speed + 1) ballOutranPlayer = true;
-    }
-    assert.ok(ballOutranPlayer, 'после торможения игрока мяч катится быстрее игрока');
-    assert.ok(ballPlayerDistance() > distanceAtBrake + 0.2,
-      `мяч убежал вперёд при торможении: ${distanceAtBrake} -> ${ballPlayerDistance()}`);
+    // Игрок резко тормозит — прилипший мяч останавливается у ног, а не укатывается
+    for (let i = 0; i < 60; i++) stepGame({ x: 0, z: 0 });
+    assert.ok(ballPlayerDistance() < 1.2,
+      `после торможения мяч у ног: ${ballPlayerDistance().toFixed(2)} м`);
+    assert.equal(dribble.hasPossession, true, 'владение не потеряно при остановке');
   });
 });
 

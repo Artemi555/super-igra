@@ -28,19 +28,21 @@ export class DribbleController {
       radius: 0.35, // радиус мяча (main передаёт CONFIG.ball.radius)
       acquireRadius: 1.55,
       acquireBlockTime: 0.4, // после своего паса/удара свой же подбор блокируется на это время
-      loseRadius: 2.5,
+      loseRadius: 1.9,
       acquireMaxSpeed: 6.5,
       loseSpeed: 9.5,
-      touchAheadBase: 0.75,
-      touchAheadPerSpeed: 0.1,
-      touchIntervalMin: 0.34,
-      touchIntervalMax: 0.55,
-      correctionGain: 2.2,
-      touchStrength: 0.65,
+      touchAheadBase: 0.55,
+      touchAheadPerSpeed: 0.06,
+      touchIntervalMin: 0.16,
+      touchIntervalMax: 0.3,
+      correctionGain: 3.2,
+      touchStrength: 0.92,
       maxTouchDeltaV: 4.5,
-      deviationTolerance: 0.8,
-      boardLimitX: 21,
-      boardLimitZ: 14,
+      deviationTolerance: 0.5,
+      pushBase: 0.2,
+      pushPerSpeed: 0.12,
+      boardLimitX: 19.4,
+      boardLimitZ: 12.4,
       boardCorrectionGain: 1.5,
       ...config,
     };
@@ -161,7 +163,7 @@ export class DribbleController {
     // Поэтому дистанция игрок–мяч заметно «дышит» между касаниями (без клея).
     const aheadX = Math.sin(player.facing);
     const aheadZ = Math.cos(player.facing);
-    const pushSpeed = player.speed > 0.3 ? 0.45 + 0.26 * player.speed : 0.04;
+    const pushSpeed = player.speed > 0.3 ? cfg.pushBase + cfg.pushPerSpeed * player.speed : 0.02;
 
     // Коррекция — только боковая (к линии бега): продольную скорость задаёт
     // именно подталкивание, поэтому мяч между касаниями то убегает, то догоняется.
@@ -172,6 +174,14 @@ export class DribbleController {
     const lateralZ = relZ - aheadZ * longitudinal;
     let desiredX = player.velocity.x + aheadX * pushSpeed + lateralX * cfg.correctionGain;
     let desiredZ = player.velocity.z + aheadZ * pushSpeed + lateralZ * cfg.correctionGain;
+
+    // Почти неподвижный игрок: мяч «прилипает» к точке касания целиком —
+    // без продольной коррекции мяч после торможения остаётся в полутора
+    // метрах впереди. В беге продольную коррекцию не применяем (колебания).
+    if (player.speed < 0.5) {
+      desiredX += relX * cfg.correctionGain * 0.6;
+      desiredZ += relZ * cfg.correctionGain * 0.6;
+    }
 
     // У бортов касания разворачивают мяч в поле (апгрейд): без этого носитель,
     // идущий вдоль стенки, бесконечно прижимает мяч к борту.

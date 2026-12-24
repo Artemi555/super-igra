@@ -93,7 +93,7 @@ export const CONFIG = Object.freeze({
 
   stadium: Object.freeze({
     boardHeight: 0.85,
-    boardOffset: 2.2, // от линий поля до рекламных бордов
+    boardOffset: 0.15, // борды стоят прямо по линиям поля: внутренняя грань — на линии
     boardPhysicsHeight: 8, // апгрейд: невидимые физические стены выше бордов (мяч не улетает)
     boardSegmentLength: 8,
     standOffset: 5.4, // трибуны за бордами
@@ -206,7 +206,17 @@ export const CONFIG = Object.freeze({
     feintChance: 0.5, // шанс финта при срабатывании проверки
     jockeyStandOff: 1.15, // дистанция джокеинга от носителя к своим воротам (м)
     jockeyEngageDistance: 3.5, // ближе — джокеинг вместо бега в мяч
-    lungeDistance: 2.1, // ближе — резкий выпад в мяч (отбор)
+    lungeDistance: 2.1, // ближе — резкий выпад в мяч (подход к отбору)
+    // Апгрейд-3: ИИ-отборы/подкаты — когда и с какой вероятностью пробовать
+    tackleRangeStanding: 1.5,
+    tackleRangeSlide: 2.6,
+    tackleStandingChance: 0.35,
+    tackleSlideChance: 0.5,
+    tackleStandingCd: 2.2,
+    tackleSlideCd: 4.5,
+    tackleStandingRetry: 0.7,
+    tackleSlideRetry: 1.2,
+    tackleSlideCarrierSpeed: 3.2, // подкат уместен против быстрого носителя
     // Апгрейд-2: роли в решениях носителя, забегания, первое решение, подход к защитнику
     roleShootRangeMul: Object.freeze({ fwd: 1.3, mid: 1, def: 0.65, gk: 0.8 }),
     rolePassOpennessMul: Object.freeze({ fwd: 0.85, mid: 1, def: 1.2, gk: 1.1 }),
@@ -216,6 +226,21 @@ export const CONFIG = Object.freeze({
     depthRunX: 2.2, // забегание: отступ от линии ворот, м
     depthRunZ: 2.8, // забегание: позиция у дальней штанги, м от центра
     gainDecisionDelay: 0.12, // первое решение после подбора мяча, с
+  }),
+
+  // Отборы и подкаты (апгрейд-3): стоя — близко и надёжнее; подкат — дальше
+  // и рискованнее (промах = игрок на земле). У человека: без мяча E — отбор
+  // стоя, Space — подкат; у ИИ намерения ставит PlayerAI.
+  tackle: Object.freeze({
+    standingRange: 1.5, // отбор стоя: дистанция от отбирающего до мяча, м
+    standingCooldown: 0.7,
+    standingBase: 0.52, // базовая вероятность успеха (модификаторы — в tackleController)
+    slideRange: 2.6, // подкат: дистанция старта подката, м
+    slideCooldown: 2.2,
+    slideBase: 0.45,
+    slideDownTime: 0.9, // промах подкатом — игрок на земле, с
+    carrierStumbleTime: 0.45, // носитель после подката спотыкается, с
+    pokeSpeed: 6.5, // мяч после успешного подката уходит по инерции, м/с
   }),
 
   // Вратарь (TASK 15): позиционирование, реакция на удар, бросок и ловля.
@@ -253,30 +278,32 @@ export const CONFIG = Object.freeze({
   // сила касания. Интервалы касаний считаются от скорости игрока.
   dribbling: Object.freeze({
     acquireRadius: 1.55,
-    loseRadius: 2.5,
+    loseRadius: 1.9,
     acquireMaxSpeed: 6.5,
     loseSpeed: 9.5,
-    touchAheadBase: 0.75,
-    touchAheadPerSpeed: 0.1,
-    touchIntervalMin: 0.34,
-    touchIntervalMax: 0.55,
-    correctionGain: 2.2,
-    touchStrength: 0.65,
+    touchAheadBase: 0.55,
+    touchAheadPerSpeed: 0.06,
+    touchIntervalMin: 0.16,
+    touchIntervalMax: 0.3,
+    correctionGain: 3.2,
+    touchStrength: 0.92,
     maxTouchDeltaV: 4.5,
-    deviationTolerance: 0.8,
+    deviationTolerance: 0.5,
+    pushBase: 0.2, // «прилипание»: касание лишь слегка подталкивает мяч вперёд
+    pushPerSpeed: 0.12,
     // Апгрейд: у бортов касания разворачивают мяч в поле (не прижимает к борту)
-    boardLimitX: 21, // |x| мяча, дальше начинается «прибортовая» зона
-    boardLimitZ: 14,
+    boardLimitX: 19.4, // |x| мяча, дальше начинается «прибортовая» зона (борды на линиях)
+    boardLimitZ: 12.4,
     boardCorrectionGain: 1.5,
   }),
 
   // Мяч (TASK 06, Rapier): радиус/плотность дают массу ~0,22 кг,
   // трение/демпфирование — качение и сопротивление воздуха.
   ball: Object.freeze({
-    radius: 0.35,
+    radius: 0.26,
     restitution: 0.62,
     gravity: -9.81,
-    density: 1.2,
+    density: 2.0,
     friction: 0.9,
     linearDamping: 0.12,
     angularDamping: 0.35,

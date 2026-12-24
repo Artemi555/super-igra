@@ -457,14 +457,18 @@ export function buildPitch(config, options = {}) {
   const boardDarkMaterial = new THREE.MeshStandardMaterial({ color: 0x14102b, roughness: 0.9 });
   const boardCfg = { boardHeight: stadium.boardHeight, segment: stadium.boardSegmentLength - 0.4 };
 
-  const addBoardRun = (axis, sign, span) => {
+  const addBoardRun = (axis, sign, from, to) => {
     const run = new THREE.Group();
     run.name = `Boards_${axis}${sign > 0 ? 'Positive' : 'Negative'}`;
     const offset = (axis === 'z' ? halfW : halfL) + stadium.boardOffset;
     let scheme = 0;
-    for (let start = -span / 2; start < span / 2 - 0.01; start += stadium.boardSegmentLength) {
-      const center = start + stadium.boardSegmentLength / 2;
+    for (let start = from; start < to - 0.01; start += stadium.boardSegmentLength) {
+      const actual = Math.min(stadium.boardSegmentLength, to - start);
+      if (actual < 0.5) break;
+      const center = start + actual / 2;
       const segment = createBoardSegment(boardCfg, boardTextures, scheme++, boardDarkMaterial);
+      // Последний сегмент отрезка может быть короче (упор в штангу) — ужимаем по длине
+      segment.scale.x = (actual - 0.4) / boardCfg.segment;
       segment.position.y = stadium.boardHeight / 2;
       if (axis === 'z') {
         segment.position.set(center, segment.position.y, sign * offset);
@@ -477,10 +481,15 @@ export function buildPitch(config, options = {}) {
     }
     group.add(run);
   };
-  addBoardRun('z', 1, pitch.length);
-  addBoardRun('z', -1, pitch.length);
-  addBoardRun('x', 1, pitch.width);
-  addBoardRun('x', -1, pitch.width);
+  addBoardRun('z', 1, -pitch.length / 2, pitch.length / 2);
+  addBoardRun('z', -1, -pitch.length / 2, pitch.length / 2);
+  // Торцевые борды — отрезками от углов до штанг: проём ворот остаётся пустым
+  // (борды стоят прямо по линиям, и сплошная стена перекрыла бы ворота)
+  const goalHalfW = pitch.goalWidth / 2;
+  for (const sign of [1, -1]) {
+    addBoardRun('x', sign, -pitch.width / 2, -goalHalfW);
+    addBoardRun('x', sign, goalHalfW, pitch.width / 2);
+  }
 
   // ── Трибуны с пиксельной толпой (вдоль длинных сторон) ────────────────
   const crowdTexture = createCrowdTexture(anisotropy);
