@@ -41,14 +41,24 @@
   <!-- Логотип -->
   <header class="brand">
     <div class="brand__title">FOOTBALL <span>SZN</span></div>
-    <div class="brand__subtitle">Этап 4 · TASK 16 — Состояния матча</div>
+    <div class="brand__subtitle">Этап 4 · TASK 17 — Счёт и таймер</div>
   </header>
 
-  <!-- Плашка матча (таймер/счёт — TASK 17, здесь только оформление) -->
+  <!-- Плашка матча: фаза, часы и счёт (TASK 16–17) -->
   <div class="match-pill" aria-hidden="true">
     <span class="match-pill__status" id="match-phase">МАТЧ СТАРТУЕТ…</span>
-    <span class="match-pill__score">— : —</span>
-    <span class="match-pill__hint">После гола — разводка с центра · P — пауза</span>
+    <span class="match-pill__clock" id="match-clock">00:00</span>
+    <span class="match-pill__score" id="match-score">0 : 0</span>
+    <span class="match-pill__hint">P — пауза</span>
+  </div>
+
+  <!-- Итоговый экран матча (TASK 17): счёт, статистика, рематч -->
+  <div class="match-final is-hidden" id="match-final" role="dialog" aria-labelledby="final-title">
+    <h2 class="match-final__title" id="final-title">МАТЧ ЗАВЕРШЁН</h2>
+    <p class="match-final__score" id="final-score">0 : 0</p>
+    <p class="match-final__winner" id="final-winner"></p>
+    <dl class="match-final__stats" id="final-stats"></dl>
+    <button class="btn match-final__btn" id="btn-rematch" type="button">Играть снова</button>
   </div>
 
   <!-- Статистика движка -->
@@ -79,7 +89,7 @@
       <li><span class="dot dot--ok"></span><span><strong>PlayerSwitcher + PlayerAI</strong> — Q меняет игрока, остальные возвращаются на позиции</span></li>
       <li><span class="dot dot--ok"></span><span><strong>Команды 5×5</strong> — розовые против фиолетовых: вратарь, защита, полузащита, атака</span></li>
       <li><span class="dot" id="gltf-status-dot"></span><span><strong>GLTFLoader</strong> — <span id="gltf-status-text">проверка CC0-модели…</span></span></li>
-      <li><span class="dot dot--ok"></span><span><strong>MatchUI</strong> — HUD-оболочка (таймер/счёт — TASK 17–18)</span></li>
+      <li><span class="dot dot--ok"></span><span><strong>MatchUI</strong> — HUD: часы, счёт, финальная статистика (TASK 17)</span></li>
     </ul>
     <p class="panel__note">ИИ, анимации, состояния матча, карьера и звук подключатся следующими задачами — отдельными модулями.</p>
   </aside>

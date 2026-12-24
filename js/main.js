@@ -1,4 +1,4 @@
-// main.js — точка входа (TASK 01–16).
+// main.js — точка входа (TASK 01–17).
 // Собирает все модули в работающую игру:
 //   Game (Three.js + цикл) -> CameraController(follow) -> Match (поле + системы) -> MatchUI (HUD)
 //
@@ -27,6 +27,7 @@ import { PlayerSwitcher } from './playerSwitcher.js';
 import { GoalkeeperAI } from './goalkeeperAI.js';
 import { turnTowardAngle } from './utils.js';
 import { MatchState, MATCH_STATES, canPlayersMove, canActWithBall } from './matchState.js';
+import { MatchClock, formatClock } from './matchClock.js';
 import { buildRoster, getAttackGoalSide } from './roster.js';
 
 async function boot() {
@@ -233,6 +234,32 @@ async function boot() {
     [MATCH_STATES.MATCH_FINISHED]: 'МАТЧ ЗАВЕРШЁН',
   };
 
+  // Часы, счёт и статистика матча (TASK 17)
+  const clock = new MatchClock(CONFIG.match);
+
+  function finishMatch() {
+    if (matchState.state === MATCH_STATES.MATCH_FINISHED) return;
+    matchState.finish();
+    clock.finish();
+    const { home, away } = clock.score;
+    const winnerText = home > away
+      ? 'Победа розовых!'
+      : away > home
+        ? 'Победа фиолетовых!'
+        : 'Ничья!';
+    const possessionPct = (team) => `${Math.round(clock.possessionShare(team) * 100)}%`;
+    ui.showFinal({
+      scoreText: `${home} : ${away}`,
+      winnerText,
+      statsRows: [
+        ['Удары', clock.shots.home, clock.shots.away],
+        ['Владение', possessionPct('home'), possessionPct('away')],
+        ['Время', formatClock(clock.elapsed)],
+      ],
+    });
+    ui.setStatus('Матч завершён! Кнопка «Играть снова» — реванш.');
+  }
+
   const matchState = new MatchState(
     {
       goalLineX: pitch.dimensions.halfLength,
@@ -254,13 +281,28 @@ async function boot() {
         }
       },
       onGoal: (team) => {
+        clock.registerGoal(team);
+        ui.setScore(clock.score.home, clock.score.away);
         ui.setStatus(team === 'home' ? 'ГОЛ! Розовые забили!' : 'ГОЛ! Фиолетовые забили!');
-        console.info(`[FOOTBALL SZN] гол: ${team}`);
+        console.info(`[FOOTBALL SZN] гол: ${team}`, clock.score);
       },
     },
   );
   matchState.start();
   resetKickoffPositions();
+
+  // Табло и рематч (TASK 17)
+  ui.setScore(0, 0);
+  ui.setClock(formatClock(0));
+  ui.bindRematch(() => {
+    clock.reset();
+    ui.setScore(0, 0);
+    ui.setClock(formatClock(0));
+    ui.hideFinal();
+    matchState.reset();
+    resetKickoffPositions();
+    ui.setStatus('Новый матч! Разводка с центра.');
+  });
 
   ui.bindAnimationControls({
     onSelect: (state) => {
@@ -441,6 +483,7 @@ async function boot() {
       let shotStarted = false;
       if (shootPressed && !manualPose && canActWithBall(matchState.state)) {
         shotStarted = active.shot.tryShoot(active.lastMoved, aimDirection).success;
+        if (shotStarted) clock.registerShot(active.team);
       }
       if (!shotStarted && passPressed && !manualPose && canActWithBall(matchState.state)) {
         active.pass.tryPass(active.lastMoved, aimDirection);
@@ -452,7 +495,8 @@ async function boot() {
         const ballNow = ballPhysics.getPosition();
         if (entity.aiAction.action === 'shoot') {
           const goalX = getAttackGoalSide(entity.team) * pitch.dimensions.halfLength;
-          entity.shot.tryShoot(entity.lastMoved, { x: goalX - ballNow.x, z: -ballNow.z });
+          const shotResult = entity.shot.tryShoot(entity.lastMoved, { x: goalX - ballNow.x, z: -ballNow.z });
+          if (shotResult?.success) clock.registerShot(entity.team);
         } else if (entity.aiAction.type === 'dive') {
           // direction из goalkeeperAI — мировая сторона (знак по Z); корню нужен знак наклона
           const tiltSign = Math.sign(Math.sin(entity.group.rotation.y)) || 1;
@@ -489,11 +533,29 @@ async function boot() {
     }
 
     if (!matchState.isPaused) {
+      // Часы идут, пока матч «жив» (TASK 17): Kickoff/InPlay/Goal/Restart.
+      // Владение мячом копим по текущему владельцу — для финальной статистики.
+      const clockRunning =
+        matchState.state === MATCH_STATES.KICKOFF ||
+        matchState.state === MATCH_STATES.IN_PLAY ||
+        matchState.state === MATCH_STATES.GOAL ||
+        matchState.state === MATCH_STATES.RESTART;
+      const ownerNow = entities.find((entity) => entity.dribble.hasPossession) ?? null;
+      clock.update(dt, clockRunning, ownerNow?.team ?? null);
+      ui.setClock(formatClock(clock.elapsed));
+
       matchState.update(dt, {
         ballPosition: ballPhysics.getPosition(),
         ballSpeed: ballPhysics.getSpeed(),
         ballTouched: entities.some((entity) => entity.dribble.hasPossession),
       });
+
+      // Время вышло — финальный свисток сразу, кроме фазы празднования гола:
+      // там гол уже засчитан, дождёмся конца Goal и вместо Restart завершим матч.
+      if (clock.isExpired && matchState.state !== MATCH_STATES.GOAL) {
+        finishMatch();
+      }
+
       match.update(dt, elapsed);
     }
 
@@ -503,9 +565,9 @@ async function boot() {
 
   game.start();
   ui.hideLoader();
-  ui.setStatus('TASK 16: состояния матча — смотри плашку сверху. P — пауза.');
+  ui.setStatus('TASK 17: часы и счёт — на плашке сверху. P — пауза.');
   console.info(
-    `[${CONFIG.app.title}] TASK 16 ready: состояния матча, игроков: ${entities.length}, мяч ${CONFIG.ball.radius} м, поле ${pitch.dimensions.length}×${pitch.dimensions.width}`,
+    `[${CONFIG.app.title}] TASK 17 ready: матч ${formatClock(CONFIG.match.durationSeconds)}, игроков: ${entities.length}, мяч ${CONFIG.ball.radius} м, поле ${pitch.dimensions.length}×${pitch.dimensions.width}`,
     { dimensions: pitch.dimensions, ...game.getStats() },
   );
 

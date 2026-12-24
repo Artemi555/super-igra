@@ -28,6 +28,13 @@ export class MatchUI {
       possessionDot: root.getElementById('possession-dot'),
       possessionText: root.getElementById('possession-text'),
       matchPhase: root.getElementById('match-phase'),
+      matchClock: root.getElementById('match-clock'),
+      matchScore: root.getElementById('match-score'),
+      finalPanel: root.getElementById('match-final'),
+      finalScore: root.getElementById('final-score'),
+      finalWinner: root.getElementById('final-winner'),
+      finalStats: root.getElementById('final-stats'),
+      rematchBtn: root.getElementById('btn-rematch'),
     };
 
     this._keyChips = new Map();
@@ -152,6 +159,54 @@ export class MatchUI {
   /** Фаза матча в центральной плашке (TASK 16): РАЗВОДКА / ИГРА ИДЁТ / ГОЛ! … */
   setMatchPhase(text) {
     if (this._els.matchPhase) this._els.matchPhase.textContent = text;
+  }
+
+  /** Игровые часы на табло (TASK 17): "ММ:СС", пишем в DOM только при изменении. */
+  setClock(text) {
+    if (this._lastClockText === text) return;
+    this._lastClockText = text;
+    if (this._els.matchClock) this._els.matchClock.textContent = text;
+  }
+
+  /** Счёт на табло (TASK 17). */
+  setScore(home, away) {
+    const text = `${home} : ${away}`;
+    if (this._lastScoreText === text) return;
+    this._lastScoreText = text;
+    if (this._els.matchScore) this._els.matchScore.textContent = text;
+  }
+
+  /**
+   * Итоговый экран матча (TASK 17).
+   * @param {{scoreText:string, winnerText:string,
+   *          statsRows:Array<[string, string|number, string|number]>}} final
+   *        statsRows: [подпись, дома, гости]
+   */
+  showFinal({ scoreText, winnerText, statsRows } = {}) {
+    if (this._els.finalScore) this._els.finalScore.textContent = scoreText ?? '';
+    if (this._els.finalWinner) this._els.finalWinner.textContent = winnerText ?? '';
+    if (this._els.finalStats) {
+      this._els.finalStats.replaceChildren();
+      for (const [label, home, away] of statsRows ?? []) {
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const ddHome = document.createElement('dd');
+        ddHome.textContent = String(home);
+        const ddAway = document.createElement('dd');
+        ddAway.textContent = String(away);
+        this._els.finalStats.append(dt, ddHome, ddAway);
+      }
+    }
+    this._els.finalPanel?.classList.remove('is-hidden');
+  }
+
+  hideFinal() {
+    this._els.finalPanel?.classList.add('is-hidden');
+  }
+
+  /** Кнопка «Играть снова» (TASK 17): рематч целиком делает main. */
+  bindRematch(handler) {
+    this._els.rematchBtn?.addEventListener('click', handler);
   }
 
   /** Индикатор владения мячом активным игроком (TASK 07, TASK 10) в подсказках управления. */

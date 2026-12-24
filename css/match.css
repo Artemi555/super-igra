@@ -1,7 +1,6 @@
 /* match.css — элементы интерфейса матча.
-   TASK 01: только центральная плашка-заглушка состояния.
-   Таймер, счёт, пауза и итоговый экран появятся в TASK 17–18
-   в этом же файле, без изменения общей структуры HUD. */
+   Плашка матча (фаза TASK 16 + часы/счёт TASK 17) и итоговый экран.
+   Пауза и Esc-слои — TASK 18, здесь же. */
 
 .match-pill {
   position: fixed;
@@ -31,11 +30,92 @@
   color: #22d3ee;
 }
 
+.match-pill__clock {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #22d3ee;
+}
+
 .match-pill__score {
   font-family: "Arial Black", "Segoe UI", system-ui, sans-serif;
   font-size: 18px;
   font-weight: 900;
   color: #fff;
+}
+
+/* Итоговый экран матча (TASK 17): по центру, поверх игры. */
+.match-final {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 40;
+  min-width: 320px;
+  padding: 26px 34px 22px;
+  border: 2px solid #22d3ee;
+  border-radius: 18px;
+  background: rgba(10, 8, 22, 0.92);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6), 6px 6px 0 rgba(255, 46, 136, 0.45);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  text-align: center;
+  user-select: none;
+}
+
+.match-final__title {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: #22d3ee;
+  margin: 0 0 10px;
+}
+
+.match-final__score {
+  font-family: "Arial Black", "Segoe UI", system-ui, sans-serif;
+  font-size: 52px;
+  font-weight: 900;
+  line-height: 1;
+  color: #fff;
+  margin: 0;
+}
+
+.match-final__winner {
+  font-size: 16px;
+  font-weight: 800;
+  color: #ff2e88;
+  margin: 8px 0 14px;
+  min-height: 1.2em;
+}
+
+.match-final__stats {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 4px 14px;
+  margin: 0 0 18px;
+  font-size: 13px;
+  color: #cfc9ee;
+}
+
+.match-final__stats dt {
+  text-align: left;
+  color: #9a93bd;
+  font-weight: 700;
+}
+
+.match-final__stats dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 800;
+  color: #fff;
+}
+
+.match-final__btn {
+  font-size: 15px;
+  font-weight: 900;
+  padding: 10px 26px;
+  cursor: pointer;
 }
 
 .match-pill__hint {

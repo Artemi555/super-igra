@@ -247,4 +247,11 @@ export const CONFIG = Object.freeze({
     rollingFriction: 0.45, // доп. сопротивление качению по траве (1/с)
     spawnX: 1.6,
   }),
+
+  // Матч (TASK 17): длительность — игровые секунды на табло.
+  // Часы идут в Kickoff/InPlay/Goal/Restart и останавливаются на паузе
+  // и после финального свистка (логика — matchClock.js + main.js).
+  match: Object.freeze({
+    durationSeconds: 120,
+  }),
 });
