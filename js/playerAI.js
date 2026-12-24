@@ -28,16 +28,19 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   ballShiftZ: 0.25,
   ballShiftMaxZ: 2.5,
   chaseRadius: 9,
-  chaseLeadTime: 0.35,
   chaseSprintDistance: 3.5,
+  // Перехват мяча (апгрейд-2): итеративная точка встречи с учётом трения качения
+  ballFriction: 0.55,
+  interceptSpeed: 5.5,
+  interceptMaxTime: 1.4,
   carryAdvance: 2,
   // Атакующий ИИ (TASK 13)
   shootRange: 13,
   decisionInterval: 1.2,
   pressureRadius: 3.5,
   passMinAdvance: 1.5,
-  passLaneClearance: 1.2,
-  passOpenness: 2.2,
+  passLaneClearance: 1.6,
+  passOpenness: 2.8,
   attackFrontDepth: 4,
   supportAdvance: Object.freeze({ def: 1, mid: 4, fwd: 7 }),
   supportLateral: Object.freeze([-4.5, 4.5, -2.5, 2.5]),
@@ -63,6 +66,15 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   jockeyStandOff: 1.15,
   jockeyEngageDistance: 3.5,
   lungeDistance: 2.1,
+  // Апгрейд-2: роли в решениях, забегания форварда, скорость первого решения
+  roleShootRangeMul: Object.freeze({ fwd: 1.3, mid: 1, def: 0.65, gk: 0.8 }),
+  rolePassOpennessMul: Object.freeze({ fwd: 0.85, mid: 1, def: 1.2, gk: 1.1 }),
+  shotBlockLane: 0.75,
+  shotBlockMinDist: 7,
+  finalThirdRange: 10,
+  depthRunX: 2.2,
+  depthRunZ: 2.8,
+  gainDecisionDelay: 0.12,
   goalLineX: 20,
   halfLength: 20,
   halfWidth: 13,
@@ -139,6 +151,44 @@ export function computeHomeInput(state, home, cfg = {}) {
 }
 
 /**
+ * Точка перехвата мяча: итерации «куда придёт мяч с учётом трения качения
+ * к моменту, когда туда добежит игрок со скоростью interceptSpeed».
+ * Используется погоней за свободным мячом, прессингом и приёмом паса —
+ * вместо прежнего фиксированного упреждения chaseLeadTime*vel.
+ * @param {{x:number,z:number}} ballPos
+ * @param {{x:number,z:number}} [ballVel]
+ * @param {{x:number,z:number}} fromPos позиция перехватывающего
+ * @param {object} [cfg]
+ * @returns {{x:number,z:number}}
+ */
+export function predictBallPos(ballPos, ballVel = { x: 0, z: 0 }, fromPos, cfg = {}) {
+  const c = mergeCfg(cfg);
+  const vx = ballVel?.x ?? 0;
+  const vz = ballVel?.z ?? 0;
+  if (!fromPos || Math.hypot(vx, vz) < 0.5) return { x: ballPos.x, z: ballPos.z };
+  const k = Math.max(0.05, c.ballFriction);
+  const mySpeed = Math.max(1, c.interceptSpeed);
+  let t = Math.hypot(ballPos.x - fromPos.x, ballPos.z - fromPos.z) / mySpeed;
+  let px = ballPos.x;
+  let pz = ballPos.z;
+  for (let i = 0; i < 3; i++) {
+    t = clamp(t, 0, c.interceptMaxTime);
+    const travel = (1 - Math.exp(-k * t)) / k;
+    px = ballPos.x + vx * travel;
+    pz = ballPos.z + vz * travel;
+    t = Math.hypot(px - fromPos.x, pz - fromPos.z) / mySpeed;
+  }
+  t = clamp(t, 0, c.interceptMaxTime);
+  const travel = (1 - Math.exp(-k * t)) / k;
+  // Кламп чуть шире поля: мяч у борта должен оставаться достижимым для
+  // бегущего (его позиция клампится уже движением в прямоугольник поля).
+  return {
+    x: clamp(ballPos.x + vx * travel, -(c.halfLength + 0.4), c.halfLength + 0.4),
+    z: clamp(ballPos.z + vz * travel, -(c.halfWidth + 0.4), c.halfWidth + 0.4),
+  };
+}
+
+/**
  * Поддержка носителя (TASK 13): точка открывания — вперёд от носителя по роли
  * и в сторону по supportIndex, с уходом от ближайшего соперника в свободную зону.
  */
@@ -153,6 +203,20 @@ export function computeSupportTarget(player, carrierPos, opponents = [], support
     x: carrierPos.x + attackSide * roleAdvance,
     z: carrierPos.z + lateral,
   };
+
+  // Забегание в глубину (апгрейд-2): носитель в финальной трети — дальний
+  // форвард уходит к дальней штанге вместо статичной точки открывания:
+  // даёт линию передачи на гол и уводит опекуна из центра.
+  const playerZ = player.position?.z ?? carrierPos.z;
+  const carrierDistToGoal = Math.hypot(carrierPos.x - attackSide * c.goalLineX, carrierPos.z);
+  const farSide = (player.role ?? 'mid') === 'fwd'
+    && carrierDistToGoal <= c.finalThirdRange
+    && ((carrierPos.z >= 0 && playerZ < carrierPos.z)
+      || (carrierPos.z < 0 && playerZ > carrierPos.z));
+  if (farSide) {
+    target.x = attackSide * (c.goalLineX - c.depthRunX);
+    target.z = carrierPos.z >= 0 ? -c.depthRunZ : c.depthRunZ;
+  }
 
   // Свободная зона: если точка под опекой — уходим от ближайшего соперника
   const { opponent, distance } = nearestOpponent(target, opponents);
@@ -194,7 +258,22 @@ export function decideCarrierAction(player, ball, teammates = [], opponents = []
   const distanceToGoal = Math.hypot(ball.position.x - goalX, ball.position.z);
   const pressure = nearestOpponentDistance(ball.position, opponents);
 
-  if (distanceToGoal <= c.shootRange && Math.abs(ball.position.z) <= 8) {
+  const role = player.role ?? 'mid';
+  const shootRangeEff = c.shootRange * (c.roleShootRangeMul?.[role] ?? 1);
+  // Линия удара перекрыта телом защитника — не бьём с ходу: сначала
+  // сместиться/обыграть (кроме дистанции вплотную и крайнего прессинга,
+  // когда медлить нельзя). Форварды бьют дальше, защитники — только близко.
+  let laneBlocked = false;
+  if (distanceToGoal > c.shotBlockMinDist && pressure > 1.2) {
+    const goalMouth = { x: goalX, z: 0 };
+    for (const opp of opponents) {
+      if (distanceToSegment(opp.position, ball.position, goalMouth) < c.shotBlockLane) {
+        laneBlocked = true;
+        break;
+      }
+    }
+  }
+  if (!laneBlocked && distanceToGoal <= shootRangeEff && Math.abs(ball.position.z) <= 8) {
     return { action: 'shoot', reason: 'in-range', distanceToGoal, pressure };
   }
 
@@ -221,7 +300,8 @@ export function decideCarrierAction(player, ball, teammates = [], opponents = []
   }
 
   const pressed = pressure <= c.pressureRadius;
-  if (best && best.lane >= c.passLaneClearance && best.openness >= c.passOpenness) {
+  const opennessReq = c.passOpenness * (c.rolePassOpennessMul?.[role] ?? 1);
+  if (best && best.lane >= c.passLaneClearance && best.openness >= opennessReq) {
     const excellent = best.openness >= 4.2 && best.advance >= 3.5 && best.lane >= 2;
     const progressive = best.advance >= 6 && best.lane >= 2.2;
     if (pressed || excellent || progressive) {
@@ -325,17 +405,8 @@ export function computeMovementTarget(player, ball = null, teammates = [], cfg =
   if (!ball.ownerTeam && ball.incoming?.targetId && player.id
     && ball.incoming.targetId === player.id
     && ball.incoming.team === (player.team ?? 'home')) {
-    const dist = Math.hypot(ball.position.x - player.position.x, ball.position.z - player.position.z);
-    const ballSpeed = Math.hypot(ball.velocity?.x ?? 0, ball.velocity?.z ?? 0);
-    const t = clamp(dist / Math.max(ballSpeed, 2.5), 0, 1.1);
-    // Скидка 0.72: мяч тормозится трением, к точке встречи он подойдёт
-    // медленнее прямолинейного прогноза — без скидки адресат пролетает мимо.
-    const lead = t * 0.72;
     return {
-      target: {
-        x: clamp(ball.position.x + (ball.velocity?.x ?? 0) * lead, -(c.halfLength - 0.5), c.halfLength - 0.5),
-        z: clamp(ball.position.z + (ball.velocity?.z ?? 0) * lead, -(c.halfWidth - 0.5), c.halfWidth - 0.5),
-      },
+      target: predictBallPos(ball.position, ball.velocity, player.position, c),
       mode: 'receive',
     };
   }
@@ -356,10 +427,7 @@ export function computeMovementTarget(player, ball = null, teammates = [], cfg =
   const selfRank = ranked.findIndex((entry) => entry.isSelf);
   const nearestDist = ranked[0].dist;
 
-  const predictedBall = {
-    x: clamp(ball.position.x + (ball.velocity?.x ?? 0) * c.chaseLeadTime, -(c.halfLength - 0.5), c.halfLength - 0.5),
-    z: clamp(ball.position.z + (ball.velocity?.z ?? 0) * c.chaseLeadTime, -(c.halfWidth - 0.5), c.halfWidth - 0.5),
-  };
+  const predictedBall = predictBallPos(ball.position, ball.velocity, player.position, c);
 
   // ── Защитный ИИ (TASK 14): мяч у соперника ──
   const opponentOwns = Boolean(ball.ownerTeam) && ball.ownerTeam !== (player.team ?? 'home');
@@ -545,7 +613,7 @@ export class PlayerAI {
         }
       }
     } else {
-      this._decisionTimer = Math.min(this._decisionTimer, 0.25);
+      this._decisionTimer = Math.min(this._decisionTimer, this._cfg.gainDecisionDelay);
     }
 
     const input = computeHomeInput(state, target, {

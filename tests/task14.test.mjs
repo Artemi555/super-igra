@@ -21,7 +21,7 @@ globalThis.document = {
 
 const { BallPhysics } = await import('../js/ballPhysics.js');
 const { PlayerMovement } = await import('../js/playerMovement.js');
-const { PlayerAI, computeMovementTarget } = await import('../js/playerAI.js');
+const { PlayerAI, computeMovementTarget, predictBallPos } = await import('../js/playerAI.js');
 const { PlayerSwitcher } = await import('../js/playerSwitcher.js');
 const { buildRoster } = await import('../js/roster.js');
 
@@ -54,7 +54,9 @@ describe('TASK 14 — прессинг ближайшего', () => {
     const mate = pl({ id: 'p2', role: 'fwd', home: { x: 0, z: -5 }, position: { x: 0, z: -5 } });
     const { target, mode } = computeMovementTarget(presser, oppBall, [presser, mate], AI_CFG, []);
     assert.equal(mode, 'press');
-    assert.ok(Math.abs(target.x - (6 + 2 * AI_CFG.chaseLeadTime)) < 0.01, `x=${target.x}`);
+    const expected = predictBallPos(oppBall.position, oppBall.velocity, presser.position, AI_CFG);
+    assert.ok(Math.abs(target.x - expected.x) < 0.01, `x=${target.x}, ожид ${expected.x}`);
+    assert.ok(Math.abs(target.z - expected.z) < 0.01, `z=${target.z}`);
   });
 });
 

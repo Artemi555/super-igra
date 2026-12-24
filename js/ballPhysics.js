@@ -361,7 +361,10 @@ export class BallPhysics {
       && Math.abs(pos.x) < this._dims.halfLength + goal.depth + 0.3
       && Math.abs(pos.z) < goal.width / 2 + 0.3;
     const behindLine = Math.abs(pos.x) > this._dims.halfLength + 0.35 && !inNetBox;
-    if (behindLine && this.getSpeed() < 0.6 && pos.y < 1) {
+    // Угловой карман за боковым бортом: мяч там недостижим (позиции игроков
+    // клампятся в прямоугольник поля), поэтому это тоже мёртвый мяч.
+    const outsideSide = Math.abs(pos.z) > this._dims.halfWidth + 0.35;
+    if ((behindLine || outsideSide) && this.getSpeed() < 0.6 && pos.y < 1) {
       this._deadBallTimer = (this._deadBallTimer ?? 0) + dt;
       if (this._deadBallTimer > 2.5) {
         this._deadBallTimer = 0;
@@ -379,12 +382,21 @@ export class BallPhysics {
   }
 
   // Предохранитель до TASK 16 (состояния матча/возобновление): если мяч как-то
-  // улетел совсем за стадион, возвращаем его на точку спауна.
+  // улетел совсем за стадион, возвращаем его в ближайший угол (как мёртвый
+  // мяч), а не на спаун в центр сквозь эпизод.
   _checkEscaped() {
     const p = this._ballBody.translation();
-    if (Math.abs(p.x) > 34 || Math.abs(p.z) > 26 || p.y < -2 || p.y > 30) {
-      console.warn('[BallPhysics] мяч вне стадиона, возврат на спаун', p);
-      this.reset();
+    // Порог — сразу за бортами: всё, что остановилось у бортов/за линией,
+    // раньше перехватывает _checkDeadBall (тот же возврат в угол).
+    if (Math.abs(p.x) > 30 || Math.abs(p.z) > 22 || p.y < -2 || p.y > 40) {
+      console.warn('[BallPhysics] мяч вне стадиона, возврат в угол', p);
+      const sx = Math.sign(p.x) || 1;
+      const sz = Math.sign(p.z) || 1;
+      this.reset({
+        x: sx * (this._dims.halfLength - 1.6),
+        y: this._cfg.radius,
+        z: sz * (this._dims.halfWidth - 1.6),
+      });
     }
   }
 

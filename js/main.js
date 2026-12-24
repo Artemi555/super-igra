@@ -675,21 +675,22 @@ async function boot() {
           ballPhysics.setVelocity({ x: 0, y: vel.y, z: 0 });
           entity.dribble.release();
           const side = getAttackGoalSide(entity.team);
-          // Цель выноса — самый выдвинутый партнёр (мяч не болтается слабым
-          // в ноги ближайшему сопернику и не возвращается петлёй к вратарю)
-          let bestMate = null;
-          let bestProgress = -Infinity;
+          // Вынос — длинный, вперёд на свободный фланг (подальше от ближайшего
+          // соперника): свои подбирают отскок уже в середине поля. Вынос
+          // «в ноги самому выдвинутому» при глубокой команде возвращал мяч
+          // петлёй: соперник перехватывал рядом с вратарём каждые ~2 секунды.
+          let nearOpp = null;
+          let nearDist = Infinity;
           for (const other of entities) {
-            if (other.team !== entity.team || other === entity || other.role === 'gk') continue;
-            const progress = other.position.x * side;
-            if (progress > bestProgress) { bestProgress = progress; bestMate = other; }
+            if (other.team === entity.team) continue;
+            const d = Math.hypot(other.position.x - ballNow.x, other.position.z - ballNow.z);
+            if (d < nearDist) { nearDist = d; nearOpp = other; }
           }
-          const dirX = bestMate ? bestMate.position.x - ballNow.x : side * 10;
-          const dirZ = bestMate ? bestMate.position.z - ballNow.z : 0;
+          const flank = nearOpp && ballNow.z >= nearOpp.position.z ? 1 : -1;
           ballPhysics.kick({
-            direction: { x: dirX, z: dirZ },
-            power: CONFIG.goalkeeper.distributePower ?? 17,
-            lift: CONFIG.goalkeeper.distributeLift ?? 3,
+            direction: { x: side * 0.85, z: flank * 0.5 },
+            power: 20,
+            lift: 2.5,
           });
         } else if (entity.aiAction.action === 'pass') {
           const mate = entities.find((other) => other.id === entity.aiAction.targetId);

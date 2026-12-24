@@ -169,8 +169,11 @@ export const CONFIG = Object.freeze({
     ballShiftZ: 0.25,
     ballShiftMaxZ: 2.5,
     chaseRadius: 9,
-    chaseLeadTime: 0.35,
     chaseSprintDistance: 3.5,
+    ballFriction: 0.55, // трение качения мяча — для прогноза перехвата (апгрейд-2)
+    interceptSpeed: 5.5, // расчётная скорость бега к точке перехвата, м/с
+    interceptMaxTime: 1.4, // дальше мяч не прогнозируем, мкс времени полёта
+
     carryAdvance: 2,
     // Атакующий ИИ (TASK 13): решения носителя и поддержка
     shootRange: 13,
@@ -204,6 +207,15 @@ export const CONFIG = Object.freeze({
     jockeyStandOff: 1.15, // дистанция джокеинга от носителя к своим воротам (м)
     jockeyEngageDistance: 3.5, // ближе — джокеинг вместо бега в мяч
     lungeDistance: 2.1, // ближе — резкий выпад в мяч (отбор)
+    // Апгрейд-2: роли в решениях носителя, забегания, первое решение, подход к защитнику
+    roleShootRangeMul: Object.freeze({ fwd: 1.3, mid: 1, def: 0.65, gk: 0.8 }),
+    rolePassOpennessMul: Object.freeze({ fwd: 0.85, mid: 1, def: 1.2, gk: 1.1 }),
+    shotBlockLane: 0.75, // защитник ближе этой дистанции к линии удара — удар перекрыт
+    shotBlockMinDist: 7, // вплотную к воротам бьём в любом случае
+    finalThirdRange: 10, // носитель ближе к воротам — дальний форвард уходит в глубину
+    depthRunX: 2.2, // забегание: отступ от линии ворот, м
+    depthRunZ: 2.8, // забегание: позиция у дальней штанги, м от центра
+    gainDecisionDelay: 0.12, // первое решение после подбора мяча, с
   }),
 
   // Вратарь (TASK 15): позиционирование, реакция на удар, бросок и ловля.
@@ -225,6 +237,11 @@ export const CONFIG = Object.freeze({
     catchRadius: 1.35,
     catchMaxSpeed: 12.5,
     catchCooldown: 1.2,
+    claimBoxDepth: 3.5, // выход на свободный мяч: глубина штрафной от линии ворот, м
+    claimBoxHalfWidth: 5,
+    claimMaxBallSpeed: 2.5, // только относительно медленный свободный мяч
+    claimMaxDistance: 3.2, // и только если вратарь рядом
+    claimMargin: 1.2, // и ближайший — с запасом от соперника, м
     distributeHoldTime: 0.6, // после ловли вратарь держит мяч так долго, затем вынос
     distributePower: 17, // вынос вперёд: Δv, м/с
     distributeLift: 3, // вертикальная составляющая выноса

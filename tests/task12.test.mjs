@@ -21,7 +21,7 @@ globalThis.document = {
 
 const { BallPhysics } = await import('../js/ballPhysics.js');
 const { PlayerMovement } = await import('../js/playerMovement.js');
-const { PlayerAI, computeMovementTarget } = await import('../js/playerAI.js');
+const { PlayerAI, computeMovementTarget, predictBallPos } = await import('../js/playerAI.js');
 const { PlayerSwitcher } = await import('../js/playerSwitcher.js');
 const { buildRoster } = await import('../js/roster.js');
 
@@ -69,8 +69,9 @@ describe('TASK 12 — реакция на мяч: только ближайши�
   it('ближайший идёт на перехват с упреждением по скорости мяча', () => {
     const { target, mode } = computeMovementTarget(self, freeBall, [self, mate], AI_CFG);
     assert.equal(mode, 'chase');
-    assert.ok(Math.abs(target.x - (2 + 3 * AI_CFG.chaseLeadTime)) < 0.01, `x=${target.x}`);
-    assert.equal(target.z, 0);
+    const expected = predictBallPos(freeBall.position, freeBall.velocity, self.position, AI_CFG);
+    assert.ok(Math.abs(target.x - expected.x) < 0.01, `x=${target.x}, ожид ${expected.x}`);
+    assert.equal(target.z, expected.z);
   });
 
   it('не ближайший остаётся на якоре, даже если мяч рядом', () => {
@@ -100,8 +101,8 @@ describe('TASK 12 — реакция на мяч: только ближайши�
   it('PlayerAI.update возвращает chase-команду в формате ввода', () => {
     const ai = new PlayerAI({ home: { x: 0, z: 0 }, role: 'def', team: 'home', id: 'a' }, AI_CFG);
     const input = ai.update({ position: { x: 0, z: 0 } }, {
-      ballPosition: { x: 2, z: 0 },
-      ballVelocity: { x: 3, z: 0 },
+      ballPosition: { x: 1.2, z: 0 },
+      ballVelocity: { x: 2, z: 0 },
       teammates: [{ id: 'a', role: 'def', position: { x: 0, z: 0 } }],
     });
     assert.equal(input.mode, 'chase');

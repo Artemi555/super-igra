@@ -37,6 +37,12 @@ export const DEFAULT_GK_CONFIG = Object.freeze({
   catchRadius: 1.35,
   catchMaxSpeed: 12.5,
   catchCooldown: 1.2,
+  // Выход на свободный мяч в штрафной (апгрейд-2)
+  claimBoxDepth: 3.5,
+  claimBoxHalfWidth: 5,
+  claimMaxBallSpeed: 2.5,
+  claimMaxDistance: 3.2,
+  claimMargin: 1.2,
   distributeHoldTime: 0.6, // держит мяч после ловли, затем выносит вперёд
   reactSprintDistance: 1.2,
   positionSprintDistance: 3.5,
@@ -186,8 +192,34 @@ export class GoalkeeperAI {
         }
       : null;
 
-    const { target, mode, crossing } = computeGoalkeeperTarget(state, ball, c, this._team);
+    let { target, mode, crossing } = computeGoalkeeperTarget(state, ball, c, this._team);
     const side = getAttackGoalSide(this._team);
+
+    // Выход на свободный мяч (апгрейд-2): мяч свободен, не быстр, в штрафной
+    // и вратарь ближайший к нему с запасом — выходим и забираем («claim»),
+    // вместо ожидания на линии, где мяч подберёт соперник.
+    if (ball && !context.ballOwnerTeam) {
+      const ownGoalX0 = -side * c.goalLineX;
+      const ballSpeed = Math.hypot(ball.velocity?.x ?? 0, ball.velocity?.z ?? 0);
+      const inBox = Math.abs(ball.position.x - ownGoalX0) <= c.claimBoxDepth
+        && Math.abs(ball.position.z) <= c.claimBoxHalfWidth;
+      const gkDist = Math.hypot(ball.position.x - state.position.x, ball.position.z - state.position.z);
+      let nearestOppDist = Infinity;
+      for (const opp of context.opponents ?? []) {
+        nearestOppDist = Math.min(
+          nearestOppDist,
+          Math.hypot(opp.position.x - ball.position.x, opp.position.z - ball.position.z),
+        );
+      }
+      if (inBox && ballSpeed <= c.claimMaxBallSpeed && gkDist <= c.claimMaxDistance
+        && gkDist <= nearestOppDist - c.claimMargin) {
+        target = {
+          x: ball.position.x + (ball.velocity?.x ?? 0) * 0.35,
+          z: ball.position.z + (ball.velocity?.z ?? 0) * 0.35,
+        };
+        mode = 'claim';
+      }
+    }
 
     let action = null;
 
