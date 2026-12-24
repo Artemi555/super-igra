@@ -34,7 +34,7 @@
   <div id="error-banner" class="error-banner is-hidden" role="alert">
     <strong>Ошибка запуска</strong>
     <span id="error-text"></span>
-    <p>Открой страницу через локальный сервер (например <code>npm start</code>) — модули ES не работают с <code>file://</code> — и проверь консоль браузера (F12).</p>
+    <p>Обнови страницу (Ctrl+F5) и подожди до 30 секунд — игра скачивает несколько мегабайт модулей. Если не помогло, открой консоль браузера (F12) и пришли скриншот ошибок.</p>
   </div>
 
   <!-- Логотип -->
@@ -123,14 +123,27 @@
 
   <!-- Если модули не загрузились (например, открыт file://), подскажем вместо вечной загрузки -->
   <script>
+    // Сторож загрузки: модули игры весят несколько мегабайт (Three.js + Rapier),
+    // на медленном соединении загрузка может занять >9 с — даём до 30 с и показываем
+    // первую реальную ошибку, если модуль не скачался/не выполнился.
+    window.__footballBootError = null;
+    window.addEventListener('error', function (event) {
+      if (!window.__footballBootError) {
+        window.__footballBootError = (event.message || 'Ошибка загрузки модуля') +
+          (event.filename ? ' (' + event.filename.split('/').pop() + ')' : '');
+      }
+    }, true);
     window.__footballBootTimer = setTimeout(function () {
       if (!window.__footballBooted) {
         var el = document.getElementById('loader-text');
         if (el) {
-          el.textContent = 'Модули не загрузились. Открой страницу через локальный сервер (npm start), а не с диска, и проверь консоль (F12).';
+          el.textContent = window.__footballBootError
+            ? 'Не удалось загрузить игру: ' + window.__footballBootError +
+              '. Обнови страницу (Ctrl+F5) — обычно помогает со второго раза.'
+            : 'Загрузка занимает больше времени, чем обычно (медленное соединение?). Подожди ещё или обнови страницу (Ctrl+F5).';
         }
       }
-    }, 9000);
+    }, 30000);
   </script>
   <script type="module" src="./js/main.js"></script>
 </body>
