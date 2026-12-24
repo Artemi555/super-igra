@@ -1,0 +1,438 @@
+// ballPhysics.js — физика мяча на Rapier (TASK 06).
+//
+// Заменяет прежний ручной интегратор (TASK 01) — точка интеграции,
+// заложенная тогда, сохранена по интерфейсу: update(dt) каждый кадр,
+// мяч движется независимо от игрока, без телепортаций и «приклеивания».
+//
+// Что внутри:
+//   - мир Rapier с фиксированным шагом 1/120 c (аккумулятор из dt кадра);
+//   - динамический мяч (сфера r=0.35, масса из плотности, CCD от туннелей);
+//   - земля, борды по периметру, стойки/перекладина и сетки ворот —
+//     коллайдеры из тех же CONFIG-размеров, что и визуал в pitch.js;
+//   - кинематический игрок (капсула): бежит в мяч — мяч получает импульс
+//     контактом, это основа ведения в TASK 07.
+//
+// API для следующих задач:
+//   kick({ direction, power, lift }) — пас/удар (TASK 08/09): power/lift — это
+//     желаемое изменение скорости (Δv, м/с), внутри пересчёт в импульс по массе.
+//   setVelocity/getVelocity/getSpeed/getPosition, reset() для розыгрыша (TASK 16).
+
+import * as THREE from 'three';
+import RAPIER from './vendor/rapier/rapier3d-compat.module.js';
+
+const FIXED_STEP = 1 / 120;
+
+/** Текстура футбольного мяча: белые панели, чёрные пятиугольники, неоновый поясок. */
+function createBallTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#f7f5ef';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const pentagon = (cx, cy, r, rotation) => {
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const a = rotation + (i * Math.PI * 2) / 5 - Math.PI / 2;
+      const x = cx + r * Math.cos(a);
+      const y = cy + r * Math.sin(a);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  ctx.fillStyle = '#171226';
+  const rows = [36, 92, 148, 204];
+  rows.forEach((y, row) => {
+    const offset = row % 2 === 0 ? 0 : 42;
+    for (let x = offset; x < canvas.width + 40; x += 86) {
+      pentagon(x, y, 21, row * 0.6);
+    }
+  });
+
+  // Швы и неоновый поясок
+  ctx.strokeStyle = 'rgba(23,18,38,0.35)';
+  ctx.lineWidth = 2;
+  for (let x = 0; x <= canvas.width; x += 86) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+  }
+  ctx.fillStyle = '#ff2e88';
+  ctx.fillRect(0, 122, canvas.width, 10);
+  ctx.fillStyle = '#22d3ee';
+  ctx.fillRect(0, 136, canvas.width, 5);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+export class BallPhysics {
+  /**
+   * @param {THREE.Object3D} parent куда добавить меш мяча (Match.group)
+   * @param {object} ballConfig CONFIG.ball
+   * @param {object} pitchDimensions результат buildPitch().dimensions
+   * @param {object} [options] { spawn:{x,z}, postRadius, boardOffset, boardWallHeight }
+   */
+  constructor(parent, ballConfig, pitchDimensions, options = {}) {
+    this._parent = parent;
+    this._cfg = ballConfig;
+    this._dims = pitchDimensions;
+    this._options = {
+      spawn: { x: ballConfig.spawnX ?? 1.6, z: 0 },
+      postRadius: pitchDimensions?.goal?.postRadius ?? 0.09,
+      boardOffset: 2.2,
+      boardWallHeight: 0.9,
+      ...options,
+    };
+
+    this._rapier = null;
+    this._world = null;
+    this._ballBody = null;
+    this._playerBodies = []; // кинематические капсулы по числу футболистов (TASK 10)
+    this._accumulator = 0;
+    this.mesh = null;
+    this.ready = false;
+  }
+
+  /** Асинхронная инициализация Rapier (WASM compat) и всех тел. Вызывать до первого update. */
+  async init() {
+    if (this.ready) return this;
+    await RAPIER.init();
+    this._rapier = RAPIER;
+
+    const world = new RAPIER.World({ x: 0, y: this._cfg.gravity, z: 0 });
+    this._world = world;
+
+    this._createStaticColliders();
+    this._createPlayerBody(); // игрок №0 — как раньше
+    this._createBall();
+    this.ready = true;
+    this._syncMesh();
+    return this;
+  }
+
+  _fixedBody() {
+    if (!this._fixedBodyRef) {
+      this._fixedBodyRef = this._world.createRigidBody(
+        this._rapier.RigidBodyDesc.fixed().setTranslation(0, 0, 0),
+      );
+    }
+    return this._fixedBodyRef;
+  }
+
+  _cuboid(half, position, { friction = 1, restitution = 0.3, multiplyRestitution = false } = {}) {
+    const collider = this._rapier.ColliderDesc.cuboid(half.x, half.y, half.z)
+      .setTranslation(position.x, position.y, position.z)
+      .setFriction(friction)
+      .setRestitution(restitution);
+    // Сетка: упругость перемножается с мячом и у сетки ноль — иначе
+    // среднее правило давало отскок ~30% и мяч вылетал из ворот обратно.
+    const multiply = this._rapier.CoefficientCombineRule?.Multiply;
+    if (multiplyRestitution && multiply !== undefined) {
+      collider.setRestitutionCombineRule(multiply);
+    }
+    this._world.createCollider(collider, this._fixedBody());
+  }
+
+  _cylinder(halfHeight, radius, position, quaternion, { friction = 0.3, restitution = 0.7 } = {}) {
+    const desc = this._rapier.ColliderDesc.cylinder(halfHeight, radius)
+      .setTranslation(position.x, position.y, position.z)
+      .setFriction(friction)
+      .setRestitution(restitution);
+    if (quaternion) desc.setRotation(quaternion);
+    this._world.createCollider(desc, this._fixedBody());
+  }
+
+  _createStaticColliders() {
+    const dims = this._dims;
+    const halfL = dims.halfLength;
+    const halfW = dims.halfWidth;
+    const boardX = halfL + this._options.boardOffset;
+    const boardZ = halfW + this._options.boardOffset;
+    const wallH = this._options.boardWallHeight;
+
+    // Земля: верх на y=0, с запасом под вылеты мяча за борды
+    this._cuboid({ x: 45, y: 0.5, z: 35 }, { x: 0, y: -0.5, z: 0 },
+      { friction: 1.05, restitution: 0.5 });
+
+    // Борды длинных сторон
+    for (const side of [1, -1]) {
+      this._cuboid(
+        { x: boardX + 0.15, y: wallH / 2, z: 0.15 },
+        { x: 0, y: wallH / 2, z: side * boardZ },
+        { friction: 0.7, restitution: 0.55 },
+      );
+    }
+
+    // Торцы: сегменты от ворот (проём ±goalWidth/2) до углов
+    const goalHalfW = dims.goal.width / 2;
+    const segmentLength = boardZ - goalHalfW;
+    for (const sx of [1, -1]) {
+      for (const sz of [1, -1]) {
+        this._cuboid(
+          { x: 0.15, y: wallH / 2, z: segmentLength / 2 },
+          { x: sx * boardX, y: wallH / 2, z: sz * (goalHalfW + segmentLength / 2) },
+          { friction: 0.7, restitution: 0.55 },
+        );
+      }
+    }
+
+    this._createGoalColliders(1);
+    this._createGoalColliders(-1);
+  }
+
+  _createGoalColliders(side) {
+    const dims = this._dims;
+    const goal = dims.goal;
+    const lineX = side * dims.halfLength;
+    const r = this._options.postRadius;
+    const halfW = goal.width / 2;
+    const postOptions = { friction: 0.3, restitution: 0.75 };
+    const netOptions = { friction: 1.6, restitution: 0, multiplyRestitution: true };
+    const crossbarQuat = {
+      x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2, // ось цилиндра Y -> Z
+    };
+
+    // Стойки и перекладина
+    for (const sz of [1, -1]) {
+      this._cylinder(goal.height / 2, r,
+        { x: lineX, y: goal.height / 2, z: sz * halfW }, null, postOptions);
+      this._cylinder(goal.height / 2, r * 0.8,
+        { x: lineX + side * goal.depth, y: goal.height / 2, z: sz * halfW }, null, postOptions);
+    }
+    this._cylinder(goal.width / 2, r,
+      { x: lineX, y: goal.height, z: 0 }, crossbarQuat, postOptions);
+
+    // Сетка: задняя стенка, бока и крыша — тонкие блоки с большим трением,
+    // мяч гасится в сетке, а не отскакивает от неё.
+    this._cuboid({ x: 0.06, y: goal.height / 2, z: halfW },
+      { x: lineX + side * goal.depth, y: goal.height / 2, z: 0 }, netOptions);
+    for (const sz of [1, -1]) {
+      this._cuboid({ x: goal.depth / 2, y: goal.height / 2, z: 0.06 },
+        { x: lineX + side * goal.depth / 2, y: goal.height / 2, z: sz * halfW }, netOptions);
+    }
+    this._cuboid({ x: goal.depth / 2, y: 0.06, z: halfW },
+      { x: lineX + side * goal.depth / 2, y: goal.height, z: 0 }, netOptions);
+  }
+
+  _createPlayerBody() {
+    const body = this._world.createRigidBody(
+      this._rapier.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0),
+    );
+    const collider = this._rapier.ColliderDesc.capsule(0.52, 0.34)
+      .setTranslation(0, 0.88, 0)
+      .setFriction(0.9)
+      .setRestitution(0.2);
+    this._world.createCollider(collider, body);
+    this._playerBodies.push(body);
+    return body;
+  }
+
+  /** Довести число капсул игроков до count (лениво, при первом setPlayerPose). */
+  ensurePlayerBodies(count) {
+    while (this._playerBodies.length < count) this._createPlayerBody();
+  }
+
+  _createBall() {
+    const cfg = this._cfg;
+    const spawn = this._options.spawn;
+    const body = this._world.createRigidBody(
+      this._rapier.RigidBodyDesc.dynamic()
+        .setTranslation(spawn.x, cfg.radius, spawn.z)
+        .setLinearDamping(cfg.linearDamping)
+        .setAngularDamping(cfg.angularDamping)
+        .setCcdEnabled(true)
+        .setCanSleep(true),
+    );
+    const collider = this._rapier.ColliderDesc.ball(cfg.radius)
+      .setDensity(cfg.density)
+      .setFriction(cfg.friction)
+      .setRestitution(cfg.restitution);
+    this._world.createCollider(collider, body);
+    this._ballBody = body;
+
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(cfg.radius, 36, 26),
+      new THREE.MeshStandardMaterial({ map: createBallTexture(), roughness: 0.55 }),
+    );
+    mesh.castShadow = true;
+    mesh.name = 'Ball';
+    this._parent.add(mesh);
+    this.mesh = mesh;
+  }
+
+  /**
+   * Поза кинематического игрока для контакта с мячом. Звать до update() каждый кадр.
+   * @param {number} [index=0] номер футболиста (TASK 10: капсула у каждого своя)
+   */
+  setPlayerPose(x, z, index = 0) {
+    if (!this.ready) return;
+    this.ensurePlayerBodies(index + 1);
+    this._playerBodies[index].setNextKinematicTranslation({ x, y: 0, z });
+  }
+
+  update(dt) {
+    if (!this.ready || !(dt > 0)) return;
+
+    this._accumulator += dt;
+    let steps = 0;
+    while (this._accumulator >= FIXED_STEP && steps < 8) {
+      this._world.timestep = FIXED_STEP;
+      this._world.step();
+      this._accumulator -= FIXED_STEP;
+      steps += 1;
+    }
+    if (steps >= 8) this._accumulator = 0; // защита от спиральной перегрузки при лагах
+
+    this._applyRollingResistance(dt);
+    this._applyNetCatch(dt);
+    this._syncMesh();
+    this._checkEscaped();
+  }
+
+  // Сопротивление качению: мяч на траве должен останавливаться за разумную
+  // дистанцию, а не катиться через полполя. Только у земли и только горизонтально.
+  _applyRollingResistance(dt) {
+    const cfg = this._cfg;
+    if (!(cfg.rollingFriction > 0)) return;
+    const pos = this._ballBody.translation();
+    if (pos.y > cfg.radius + 0.03) return;
+    const vel = this._ballBody.linvel();
+    const factor = Math.exp(-cfg.rollingFriction * dt);
+    this._ballBody.setLinvel({ x: vel.x * factor, y: vel.y, z: vel.z * factor }, true);
+    const ang = this._ballBody.angvel();
+    this._ballBody.setAngvel({ x: ang.x * factor, y: ang.y * factor, z: ang.z * factor }, true);
+  }
+
+  // Сетка ловит мяч: внутри объёма ворот сильно гасим скорость, чтобы
+  // мяч оставался в сетке, а не выкатывался обратно от случайных отскоков.
+  _applyNetCatch(dt) {
+    const goal = this._dims.goal;
+    if (!goal) return;
+    const pos = this._ballBody.translation();
+    const along = Math.abs(pos.x);
+    const inGoal = along > this._dims.halfLength
+      && along < this._dims.halfLength + goal.depth
+      && Math.abs(pos.z) < goal.width / 2
+      && pos.y < goal.height;
+    if (!inGoal) return;
+    const factor = Math.exp(-7 * dt);
+    const vel = this._ballBody.linvel();
+    this._ballBody.setLinvel({ x: vel.x * factor, y: vel.y * factor, z: vel.z * factor }, true);
+    const ang = this._ballBody.angvel();
+    this._ballBody.setAngvel({ x: ang.x * factor, y: ang.y * factor, z: ang.z * factor }, true);
+  }
+
+  _syncMesh() {
+    if (!this.mesh || !this._ballBody) return;
+    const t = this._ballBody.translation();
+    const q = this._ballBody.rotation();
+    this.mesh.position.set(t.x, t.y, t.z);
+    this.mesh.quaternion.set(q.x, q.y, q.z, q.w);
+  }
+
+  // Предохранитель до TASK 16 (состояния матча/возобновление): если мяч как-то
+  // улетел совсем за стадион, возвращаем его на точку спауна.
+  _checkEscaped() {
+    const p = this._ballBody.translation();
+    if (Math.abs(p.x) > 34 || Math.abs(p.z) > 26 || p.y < -2 || p.y > 30) {
+      console.warn('[BallPhysics] мяч вне стадиона, возврат на спаун', p);
+      this.reset();
+    }
+  }
+
+  getPosition() {
+    if (!this._ballBody) {
+      const { x, z } = this._options.spawn;
+      return { x, y: this._cfg.radius, z };
+    }
+    return { ...this._ballBody.translation() };
+  }
+
+  getVelocity() {
+    if (!this._ballBody) return { x: 0, y: 0, z: 0 };
+    return { ...this._ballBody.linvel() };
+  }
+
+  getSpeed() {
+    const v = this.getVelocity();
+    return Math.hypot(v.x, v.y, v.z);
+  }
+
+  getMass() {
+    return this._ballBody?.mass() ?? 0;
+  }
+
+  /** Изменить скорость мяча на Δv (м/с) импульсом через массу. База касаний ведения. */
+  applyVelocityChange(deltaV) {
+    if (!this._ballBody) return;
+    const mass = this._ballBody.mass();
+    this.applyImpulse({
+      x: (deltaV.x ?? 0) * mass,
+      y: (deltaV.y ?? 0) * mass,
+      z: (deltaV.z ?? 0) * mass,
+    });
+  }
+
+  /** Сырой импульс (кг·м/с). Для геймплея удобнее kick() с Δv. */
+  applyImpulse(impulse) {
+    this._ballBody?.applyImpulse(
+      { x: impulse.x ?? 0, y: impulse.y ?? 0, z: impulse.z ?? 0 },
+      true,
+    );
+  }
+
+  /**
+   * Удар/пас: направление по XZ + желаемое Δv (power, м/с) и подъём (lift, м/с).
+   * Импульс считается через массу тела Rapier.
+   */
+  kick({ direction = { x: 1, z: 0 }, power = 10, lift = 0 } = {}) {
+    if (!this._ballBody) return;
+    const len = Math.hypot(direction.x, direction.z);
+    const dx = len > 1e-6 ? direction.x / len : 1;
+    const dz = len > 1e-6 ? direction.z / len : 0;
+    const mass = this._ballBody.mass();
+    this.applyImpulse({ x: dx * power * mass, y: lift * mass, z: dz * power * mass });
+  }
+
+  setVelocity(velocity) {
+    this._ballBody?.setLinvel(
+      { x: velocity.x ?? 0, y: velocity.y ?? 0, z: velocity.z ?? 0 },
+      true,
+    );
+  }
+
+  /** Поставить мяч на точку с нулевой скоростью (розыгрыш, тесты, предохранитель). */
+  reset(position, velocity = { x: 0, y: 0, z: 0 }) {
+    if (!this._ballBody) return;
+    const spawn = this._options.spawn;
+    this._ballBody.setTranslation({
+      x: position?.x ?? spawn.x,
+      y: position?.y ?? this._cfg.radius,
+      z: position?.z ?? spawn.z,
+    });
+    this._ballBody.setRotation({ x: 0, y: 0, z: 0, w: 1 });
+    this._ballBody.setLinvel(velocity, true);
+    this._ballBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this._ballBody.wakeUp();
+    this._accumulator = 0;
+    this._syncMesh();
+  }
+
+  dispose() {
+    if (this.mesh) {
+      this._parent.remove(this.mesh);
+      this.mesh.geometry.dispose();
+      this.mesh.material.map?.dispose();
+      this.mesh.material.dispose();
+      this.mesh = null;
+    }
+    this._world?.free();
+    this._world = null;
+    this.ready = false;
+  }
+}

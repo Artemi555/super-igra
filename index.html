@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07060c">
+  <meta name="description" content="FOOTBALL SZN — браузерная 3D-футбольная игра. Этап 4, TASK 16: состояния матча.">
+  <title>FOOTBALL SZN</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%2307060c'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle'%3E%E2%9A%BD%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./css/main.css">
+  <link rel="stylesheet" href="./css/ui.css">
+  <link rel="stylesheet" href="./css/match.css">
+  <!-- Three.js подключён локально (js/vendor), чтобы игра не зависела от внешних CDN. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./js/vendor/three.module.min.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- Canvas Three.js -->
+  <div id="game-container" role="img" aria-label="3D-сцена FOOTBALL SZN"></div>
+
+  <!-- Экран загрузки -->
+  <div id="loader" class="loader" role="status" aria-live="polite">
+    <div class="loader__ring" aria-hidden="true"></div>
+    <div class="loader__title">FOOTBALL SZN</div>
+    <div id="loader-text" class="loader__text">Загрузка модулей…</div>
+  </div>
+
+  <!-- Баннер ошибок -->
+  <div id="error-banner" class="error-banner is-hidden" role="alert">
+    <strong>Ошибка запуска</strong>
+    <span id="error-text"></span>
+    <p>Открой страницу через локальный сервер (например <code>npm start</code>) — модули ES не работают с <code>file://</code> — и проверь консоль браузера (F12).</p>
+  </div>
+
+  <!-- Логотип -->
+  <header class="brand">
+    <div class="brand__title">FOOTBALL <span>SZN</span></div>
+    <div class="brand__subtitle">Этап 4 · TASK 16 — Состояния матча</div>
+  </header>
+
+  <!-- Плашка матча (таймер/счёт — TASK 17, здесь только оформление) -->
+  <div class="match-pill" aria-hidden="true">
+    <span class="match-pill__status" id="match-phase">МАТЧ СТАРТУЕТ…</span>
+    <span class="match-pill__score">— : —</span>
+    <span class="match-pill__hint">После гола — разводка с центра · P — пауза</span>
+  </div>
+
+  <!-- Статистика движка -->
+  <aside class="panel panel--status" aria-label="Состояние движка">
+    <h2 class="panel__title">Движок</h2>
+    <dl class="stats">
+      <div><dt>FPS</dt><dd id="stat-fps">—</dd></div>
+      <div><dt>Δt кадра</dt><dd id="stat-delta">—</dd></div>
+      <div><dt>Время цикла</dt><dd id="stat-elapsed">—</dd></div>
+      <div><dt>Кадров</dt><dd id="stat-frames">—</dd></div>
+    </dl>
+    <p id="engine-status" class="engine-status">Инициализация…</p>
+    <button id="btn-reset-camera" class="btn" type="button">Сбросить вид камеры</button>
+    <button id="btn-ball-kick" class="btn" type="button">Тест: удар к воротам</button>
+    <button id="btn-ball-reset" class="btn" type="button">Мяч перед игроком</button>
+  </aside>
+
+  <!-- Модули TASK 01 -->
+  <aside class="panel panel--modules" aria-label="Подключённые модули">
+    <h2 class="panel__title">Что готово сейчас</h2>
+    <ul class="modules-list">
+      <li><span class="dot dot--ok"></span><span><strong>Game</strong> — Three.js, рендер и игровой цикл</span></li>
+      <li><span class="dot dot--ok"></span><span><strong>Match + Pitch</strong> — поле 40×26, разметка, ворота, стадион</span></li>
+      <li><span class="dot dot--ok"></span><span><strong>AnimationController</strong> — анимация следует за скоростью игрока</span></li>
+      <li><span class="dot dot--ok"></span><span><strong>CameraController</strong> — следящая камера за игроком (follow)</span></li>
+      <li><span class="dot dot--ok"></span><span><strong>PassController</strong> — пас E: выбор цели, сила, приём/перехват</span></li>
+      <li><span class="dot dot--ok"></span><span><strong>ShotController</strong> — удар Space: баллистика, разброс, замах</span></li>
+      <li><span class="dot dot--ok"></span><span><strong>PlayerSwitcher + PlayerAI</strong> — Q меняет игрока, остальные возвращаются на позиции</span></li>
+      <li><span class="dot dot--ok"></span><span><strong>Команды 5×5</strong> — розовые против фиолетовых: вратарь, защита, полузащита, атака</span></li>
+      <li><span class="dot" id="gltf-status-dot"></span><span><strong>GLTFLoader</strong> — <span id="gltf-status-text">проверка CC0-модели…</span></span></li>
+      <li><span class="dot dot--ok"></span><span><strong>MatchUI</strong> — HUD-оболочка (таймер/счёт — TASK 17–18)</span></li>
+    </ul>
+    <p class="panel__note">ИИ, анимации, состояния матча, карьера и звук подключатся следующими задачами — отдельными модулями.</p>
+  </aside>
+
+  <!-- Панель анимаций TASK 04 -->
+  <section class="panel panel--animation" aria-label="Анимации футболиста">
+    <h2 class="panel__title">Анимация: <span id="anim-state-label">Покой</span></h2>
+    <div class="anim-buttons">
+      <button class="anim-btn is-active" type="button" data-anim="idle">Покой</button>
+      <button class="anim-btn" type="button" data-anim="run">Бег</button>
+      <button class="anim-btn" type="button" data-anim="sprint">Спринт</button>
+      <button class="anim-btn" type="button" data-anim="stop">Стоп</button>
+      <button class="anim-btn" type="button" data-anim="turn">Поворот 180°</button>
+      <button class="anim-btn" type="button" data-anim="shoot">Удар</button>
+      <button class="anim-btn" type="button" data-anim="dive">Бросок</button>
+    </div>
+    <p class="panel__note">Анимация следует за движением. Ручная поза кнопкой — до первого нажатия WASD.</p>
+  </section>
+
+  <!-- Подсказки управления / индикатор ввода -->
+  <footer class="controls-hint" aria-label="Управление">
+    <div class="key-chips">
+      <span class="key-chip" data-key="KeyW">W</span>
+      <span class="key-chip" data-key="KeyA">A</span>
+      <span class="key-chip" data-key="KeyS">S</span>
+      <span class="key-chip" data-key="KeyD">D</span>
+      <span class="key-chip key-chip--wide" data-key="ShiftLeft">Shift</span>
+      <span class="key-chip" data-key="KeyE">E</span>
+      <span class="key-chip" data-key="KeyQ">Q</span>
+      <span class="key-chip key-chip--wide" data-key="Space">Space</span>
+    </div>
+    <p class="possession"><span class="dot dot--off" id="possession-dot"></span><span id="possession-text">Мяч свободен</span></p>
+    <p>WASD — движение · Shift — ускорение · E — пас · Space — удар (W/S — в угол) · Q — сменить игрока. Отпусти клавиши — игрок остановится.<br>Кнопки мяча — в панели «Движок» (тест физики / мяч перед игроком).</p>
+  </footer>
+
+  <noscript>
+    <div class="error-banner">
+      <strong>Нужен JavaScript</strong>
+      <span>FOOTBALL SZN — браузерная игра на Vanilla JavaScript и Three.js.</span>
+    </div>
+  </noscript>
+
+  <!-- Если модули не загрузились (например, открыт file://), подскажем вместо вечной загрузки -->
+  <script>
+    window.__footballBootTimer = setTimeout(function () {
+      if (!window.__footballBooted) {
+        var el = document.getElementById('loader-text');
+        if (el) {
+          el.textContent = 'Модули не загрузились. Открой страницу через локальный сервер (npm start), а не с диска, и проверь консоль (F12).';
+        }
+      }
+    }, 9000);
+  </script>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

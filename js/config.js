@@ -1,0 +1,250 @@
+// config.js — базовая конфигурация проекта (TASK 01–02).
+// Единая точка настроек движка. Игровые системы читают значения отсюда,
+// а не хранят собственные магические числа.
+
+export const CONFIG = Object.freeze({
+  app: Object.freeze({
+    title: 'FOOTBALL SZN',
+    stageLabel: 'Этап 1 · TASK 03 — Модель футболиста',
+  }),
+
+  renderer: Object.freeze({
+    antialias: true,
+    maxPixelRatio: 2,
+    shadowMapSize: 2048,
+  }),
+
+  scene: Object.freeze({
+    background: 0x07060c,
+    fogColor: 0x07060c,
+    fogNear: 38,
+    fogFar: 110,
+  }),
+
+  // Камера. Режимы:
+  // - 'broadcast' (TASK 02): статичная телесойная точка сбоку, показывает поле;
+  // - 'follow' (TASK 05+): следование за управляемым футболистом — добавится позже;
+  // - 'orbit': технический облёт из TASK 01 (пригодится меню/повторам).
+  camera: Object.freeze({
+    fov: 52,
+    near: 0.1,
+    far: 260,
+    // TASK 05: 'follow' — следящая камера за управляемым футболистом
+    // (broadcast-плечо с южной стороны). 'orbit' и 'broadcast' сохранены.
+    mode: 'follow',
+    // Скорость плавного следования (экспоненциальное сглаживание, зависит от dt).
+    followLambda: 3.2,
+    broadcast: Object.freeze({
+      offset: Object.freeze({ x: 0, y: 15.5, z: 23.5 }),
+      lookAtOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
+      // Лёгкий «живой» дрейф точки обзора, чтобы сцена не выглядела мёртвой.
+      driftAmplitude: 2.2,
+      driftSpeed: 0.12,
+    }),
+    follow: Object.freeze({
+      // Цель в камере — чуть выше земли, чтобы футболист был в центре вертикали кадра
+      lookAtOffset: Object.freeze({ x: 0, y: 0.7, z: 0 }),
+    }),
+    orbit: Object.freeze({
+      // Крупный план футболиста (рост ~1,82 м) — витрина TASK 03/04.
+      offset: Object.freeze({ x: 0, y: 1.9, z: 4.4 }),
+      lookAtOffset: Object.freeze({ x: 0, y: 0.95, z: 0 }),
+      orbitSpeed: 0.35,
+    }),
+  }),
+
+  loop: Object.freeze({
+    // Предельный deltaTime: защищает физику от больших скачков после сворачивания вкладки.
+    maxDeltaSeconds: 0.05,
+  }),
+
+  colors: Object.freeze({
+    neonPink: 0xff2e88,
+    neonPurple: 0x8b5cff,
+    neonCyan: 0x22d3ee,
+    grassA: '#237a3a',
+    grassB: '#2b8a46',
+    apron: 0x171126,
+    outerGround: 0x0b0916,
+  }),
+
+  // Компактное поле для матча 5×5 (TASK 02). Единицы — метры.
+  // Координаты: X — длина (ворота на ±length/2), Z — ширина, Y — вверх, земля — y=0.
+  // Эти же размеры в TASK 06 лягут в основу коллайдеров Rapier (единый источник правды).
+  pitch: Object.freeze({
+    length: 40,
+    width: 26,
+    lineWidth: 0.15,
+    lineColor: 0xf5f2ff,
+    apronMargin: 3,
+    centerCircleRadius: 4,
+    penaltyBoxDepth: 7,
+    penaltyBoxWidth: 13,
+    goalAreaDepth: 2.6,
+    goalAreaWidth: 7,
+    penaltySpotDistance: 5,
+    cornerRadius: 1,
+    grassStripeCount: 10,
+    goalWidth: 6,
+    goalHeight: 2.2,
+    goalDepth: 1.4,
+    postRadius: 0.09,
+  }),
+
+  stadium: Object.freeze({
+    boardHeight: 0.85,
+    boardOffset: 2.2, // от линий поля до рекламных бордов
+    boardSegmentLength: 8,
+    standOffset: 5.4, // трибуны за бордами
+    floodlightHeight: 9,
+  }),
+
+  // Внешность главного героя (TASK 03). Эти же параметры переиспользуют
+  // остальные футболисты команд в TASK 11 с разными цветами и номерами.
+  player: Object.freeze({
+    height: 1.82,
+    number: 10,
+    name: 'Hero',
+    kit: Object.freeze({
+      shirt: '#ff2e88',
+      shirtAccent: '#22d3ee',
+      shorts: '#f5f2ff',
+      socks: '#ff2e88',
+    }),
+    skin: '#e8b08a',
+    hair: '#2b1c12',
+    boots: '#191324',
+    bootAccent: '#22d3ee',
+  }),
+
+  // Движение футболиста (TASK 05): скорости в м/с, реакции — коэффициенты damp().
+  movement: Object.freeze({
+    runSpeed: 4.3,
+    sprintSpeed: 6.9,
+    accelerationLambda: 5.5,
+    brakeLambda: 8.5,
+    turnRate: 9,
+    boundsMargin: 0.45,
+  }),
+
+  // Пас (TASK 08): скорость передачи от дистанции, пас в пространство, кулдаун.
+  pass: Object.freeze({
+    baseSpeed: 7.5,
+    speedPerMeter: 0.32,
+    minSpeed: 7,
+    maxSpeed: 15,
+    spaceDistance: 7,
+    cooldown: 0.5,
+    maxAimAngle: 1.3,
+  }),
+
+  // Удар по воротам (TASK 09): сила от дистанции, баллистика в заданную высоту,
+  // разброс угла/высоты (растёт с дистанцией и на спринте), задержка замаха
+  // под анимацию shoot (контакт ноги с мячом ~strikeDelay).
+  shot: Object.freeze({
+    basePower: 12,
+    powerPerMeter: 0.35,
+    minPower: 13,
+    maxPower: 26,
+    aimHeight: 0.95,
+    aimOffsetMax: 2.35,
+    heightSpread: 0.55,
+    spreadBase: 0.012,
+    spreadPerMeter: 0.0012,
+    sprintSpreadPenalty: 0.035,
+    cooldown: 0.8,
+    strikeDelay: 0.16,
+    looseRadius: 1.8,
+  }),
+
+  // Базовый ИИ неуправляемых футболистов (TASK 12; расширится в TASK 13–15):
+  // якорь командным сдвигом за мячом, перехват ближайшим полевым игроком,
+  // базовая позиция вратаря. Атакующие/оборонительные решения — позже.
+  ai: Object.freeze({
+    arriveDistance: 0.35,
+    sprintDistance: 6,
+    ballShiftX: 0.18,
+    ballShiftMaxX: 3,
+    ballShiftZ: 0.25,
+    ballShiftMaxZ: 2.5,
+    chaseRadius: 9,
+    chaseLeadTime: 0.35,
+    chaseSprintDistance: 3.5,
+    carryAdvance: 2,
+    // Атакующий ИИ (TASK 13): решения носителя и поддержка
+    shootRange: 13,
+    decisionInterval: 1.2,
+    pressureRadius: 3.5,
+    passMinAdvance: 1.5,
+    passLaneClearance: 1.2,
+    passOpenness: 2.2,
+    attackFrontDepth: 4,
+    supportAdvance: Object.freeze({ def: 1, mid: 4, fwd: 7 }),
+    supportLateral: Object.freeze([-4.5, 4.5, -2.5, 2.5]),
+    // Защитный ИИ (TASK 14)
+    pressRadius: 10,
+    coverDepth: 3,
+    defensiveDrop: 1.8,
+    markRadius: 8,
+    markGoalSideOffset: 1.5,
+    gkStepOut: 1.5,
+    gkMaxStepOut: 3,
+    gkCloseRange: 12,
+    gkBallZFactor: 0.55,
+    gkMaxZ: 2.2,
+  }),
+
+  // Вратарь (TASK 15): позиционирование, реакция на удар, бросок и ловля.
+  goalkeeper: Object.freeze({
+    arriveDistance: 0.18,
+    stepOutBase: 1.2,
+    stepOutMax: 3.4,
+    closeRange: 16,
+    ballZFactorFar: 0.55,
+    ballZFactorClose: 0.9,
+    maxZ: 2.4,
+    saveZoneMargin: 1.1,
+    goalWidth: 6,
+    goalHeight: 2.2,
+    minShotSpeedX: 5,
+    diveTriggerTime: 0.5,
+    diveLateralThreshold: 1.5,
+    diveCooldown: 1.4,
+    catchRadius: 1.35,
+    catchMaxSpeed: 12.5,
+    catchCooldown: 1.2,
+    reactSprintDistance: 1.2,
+    positionSprintDistance: 3.5,
+  }),
+
+  // Ведение мяча (TASK 07): радиусы захвата/потери, точка касания перед игроком,
+  // сила касания. Интервалы касаний считаются от скорости игрока.
+  dribbling: Object.freeze({
+    acquireRadius: 1.55,
+    loseRadius: 2.5,
+    acquireMaxSpeed: 6.5,
+    loseSpeed: 9.5,
+    touchAheadBase: 0.75,
+    touchAheadPerSpeed: 0.1,
+    touchIntervalMin: 0.34,
+    touchIntervalMax: 0.55,
+    correctionGain: 2.2,
+    touchStrength: 0.65,
+    maxTouchDeltaV: 4.5,
+    deviationTolerance: 0.8,
+  }),
+
+  // Мяч (TASK 06, Rapier): радиус/плотность дают массу ~0,22 кг,
+  // трение/демпфирование — качение и сопротивление воздуха.
+  ball: Object.freeze({
+    radius: 0.35,
+    restitution: 0.62,
+    gravity: -9.81,
+    density: 1.2,
+    friction: 0.9,
+    linearDamping: 0.12,
+    angularDamping: 0.35,
+    rollingFriction: 0.45, // доп. сопротивление качению по траве (1/с)
+    spawnX: 1.6,
+  }),
+});

@@ -1,0 +1,64 @@
+/* match.css — элементы интерфейса матча.
+   TASK 01: только центральная плашка-заглушка состояния.
+   Таймер, счёт, пауза и итоговый экран появятся в TASK 17–18
+   в этом же файле, без изменения общей структуры HUD. */
+
+.match-pill {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 18px;
+  border: 2px solid #22d3ee;
+  border-radius: 999px;
+  background: rgba(10, 8, 22, 0.82);
+  box-shadow: 4px 4px 0 rgba(255, 46, 136, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.match-pill__status {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: #22d3ee;
+}
+
+.match-pill__score {
+  font-family: "Arial Black", "Segoe UI", system-ui, sans-serif;
+  font-size: 18px;
+  font-weight: 900;
+  color: #fff;
+}
+
+.match-pill__hint {
+  font-size: 11px;
+  color: #9a93bd;
+}
+
+@media (max-width: 1100px) {
+  .match-pill__hint {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .match-pill {
+    top: auto;
+    bottom: 12px;
+    left: 12px;
+    transform: none;
+    padding: 7px 12px;
+  }
+
+  .match-pill__status {
+    display: none;
+  }
+}

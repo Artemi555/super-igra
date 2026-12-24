@@ -1,0 +1,468 @@
+// playerAI.js — ИИ футболиста без управления (TASK 10 база, TASK 12 движение, TASK 13 атака, TASK 14 защита).
+//
+// Режимы (computeMovementTarget):
+//   anchor     — «домашний» якорь с командным сдвигом за мячом (блоком);
+//   chase      — ближайший полевой игрок идёт к свободному мячу / мячу соперника;
+//   carry      — сам ведёт мяч: движение к front-точке ворот соперника с обходом
+//                ближайшего соперника; решения пас/удар — decideCarrierAction;
+//   support    — партнёры носителя открываются: вперёд и в ширину от носителя
+//                (по роли), уходя из-под опеки в свободную зону;
+//   goalkeeper — базовая позиция вратаря (полноценный вратарь — TASK 15).
+//
+// Решения носителя (TASK 13): удар в радиусе shootRange от ворот; пас под
+// прессингом или в прогресс партнёру с открытой линией передачи; иначе ведение.
+// PlayerAI.update не дёргает решения каждый кадр: у экземпляра есть таймер
+// решений (decisionInterval). Само исполнение (tryPass/tryShoot) делает main —
+// здесь только намерение {action} в возвращаемом объекте.
+//
+// Модуль чистый: вход — состояние и контекст, выход — команда ввода как у
+// PlayerController плюс mode/action. Без Three/DOM.
+
+import { getAttackGoalSide } from './roster.js';
+
+export const DEFAULT_AI_CONFIG = Object.freeze({
+  arriveDistance: 0.35,
+  sprintDistance: 6,
+  ballShiftX: 0.18,
+  ballShiftMaxX: 3,
+  ballShiftZ: 0.25,
+  ballShiftMaxZ: 2.5,
+  chaseRadius: 9,
+  chaseLeadTime: 0.35,
+  chaseSprintDistance: 3.5,
+  carryAdvance: 2,
+  // Атакующий ИИ (TASK 13)
+  shootRange: 13,
+  decisionInterval: 1.2,
+  pressureRadius: 3.5,
+  passMinAdvance: 1.5,
+  passLaneClearance: 1.2,
+  passOpenness: 2.2,
+  attackFrontDepth: 4,
+  supportAdvance: Object.freeze({ def: 1, mid: 4, fwd: 7 }),
+  supportLateral: Object.freeze([-4.5, 4.5, -2.5, 2.5]),
+  // Защитный ИИ (TASK 14)
+  pressRadius: 10,
+  coverDepth: 3,
+  defensiveDrop: 1.8,
+  markRadius: 8,
+  markGoalSideOffset: 1.5,
+  gkStepOut: 1.5,
+  gkMaxStepOut: 3,
+  gkCloseRange: 12,
+  gkBallZFactor: 0.55,
+  gkMaxZ: 2.2,
+  goalLineX: 20,
+  halfLength: 20,
+  halfWidth: 13,
+});
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function mergeCfg(cfg = {}) {
+  return { ...DEFAULT_AI_CONFIG, ...cfg };
+}
+
+/** Дистанция ближайшего соперника до точки (Infinity, если соперников нет). */
+export function nearestOpponentDistance(point, opponents = []) {
+  let best = Infinity;
+  for (const opp of opponents) {
+    const d = Math.hypot(point.x - opp.position.x, point.z - opp.position.z);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** Ближайший соперник к точке: {opponent, distance}. */
+export function nearestOpponent(point, opponents = []) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const opp of opponents) {
+    const d = Math.hypot(point.x - opp.position.x, point.z - opp.position.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = opp;
+    }
+  }
+  return { opponent: best, distance: bestDist };
+}
+
+/** Дистанция от точки до отрезка a–b (для оценки «закрыта ли линия паса»). */
+export function distanceToSegment(point, a, b) {
+  const abx = b.x - a.x;
+  const abz = b.z - a.z;
+  const lenSq = abx * abx + abz * abz;
+  const t = lenSq > 1e-9
+    ? clamp(((point.x - a.x) * abx + (point.z - a.z) * abz) / lenSq, 0, 1)
+    : 0;
+  const projX = a.x + abx * t;
+  const projZ = a.z + abz * t;
+  return Math.hypot(point.x - projX, point.z - projZ);
+}
+
+/**
+ * Команда ввода «идти к точке»: направление к цели, спринт на длинной дистанции,
+ * остановка в радиусе arriveDistance от цели (иначе игрок дёргался бы у цели).
+ * @param {{position:{x:number,z:number}}} state состояние игрока (movement.state)
+ * @param {{x:number,z:number}} home целевая точка
+ * @param {object} [cfg] { arriveDistance, sprintDistance }
+ */
+export function computeHomeInput(state, home, cfg = {}) {
+  const arriveDistance = cfg.arriveDistance ?? 0.35;
+  const sprintDistance = cfg.sprintDistance ?? 6;
+  const dx = home.x - state.position.x;
+  const dz = home.z - state.position.z;
+  const distance = Math.hypot(dx, dz);
+
+  if (distance < arriveDistance || distance < 1e-6) {
+    return { move: { x: 0, z: 0 }, sprint: false, distance, arrived: true };
+  }
+  return {
+    move: { x: dx / distance, z: dz / distance },
+    sprint: distance > sprintDistance,
+    distance,
+    arrived: false,
+  };
+}
+
+/**
+ * Поддержка носителя (TASK 13): точка открывания — вперёд от носителя по роли
+ * и в сторону по supportIndex, с уходом от ближайшего соперника в свободную зону.
+ */
+export function computeSupportTarget(player, carrierPos, opponents = [], supportIndex = 0, cfg = {}) {
+  const c = mergeCfg(cfg);
+  const attackSide = getAttackGoalSide(player.team ?? 'home');
+  const roleAdvance = c.supportAdvance[player.role ?? 'mid'] ?? 4;
+  const lateralPattern = c.supportLateral;
+  const lateral = lateralPattern[((supportIndex % lateralPattern.length) + lateralPattern.length) % lateralPattern.length];
+
+  const target = {
+    x: carrierPos.x + attackSide * roleAdvance,
+    z: carrierPos.z + lateral,
+  };
+
+  // Свободная зона: если точка под опекой — уходим от ближайшего соперника
+  const { opponent, distance } = nearestOpponent(target, opponents);
+  if (opponent && distance < 2.5) {
+    let awayX = target.x - opponent.position.x;
+    let awayZ = target.z - opponent.position.z;
+    const len = Math.hypot(awayX, awayZ);
+    if (len < 1e-6) {
+      awayX = attackSide;
+      awayZ = 0;
+    } else {
+      awayX /= len;
+      awayZ /= len;
+    }
+    target.x += awayX * 1.8;
+    target.z += awayZ * 1.8;
+  }
+
+  target.x = clamp(target.x, -(c.halfLength - 1), c.halfLength - 1);
+  target.z = clamp(target.z, -(c.halfWidth - 1), c.halfWidth - 1);
+  return target;
+}
+
+/**
+ * Решение носителя мяча (TASK 13): удар в радиусе, пас под прессингом или
+ * прогрессивный пас открытому партнёру, иначе — ведение к воротам.
+ * @param {{id?:string, role?:string, team?:string, position:{x:number,z:number}}} player носитель
+ * @param {{position:{x:number,z:number}}} ball мяч (у носителя)
+ * @param {Array} teammates своя команда, включая носителя
+ * @param {Array} opponents соперники [{position}]
+ * @param {object} [cfg]
+ * @returns {{action:'shoot'|'pass'|'dribble', targetId?:string, reason:string,
+ *   distanceToGoal:number, pressure:number}}
+ */
+export function decideCarrierAction(player, ball, teammates = [], opponents = [], cfg = {}) {
+  const c = mergeCfg(cfg);
+  const attackSide = getAttackGoalSide(player.team ?? 'home');
+  const goalX = attackSide * c.goalLineX;
+  const distanceToGoal = Math.hypot(ball.position.x - goalX, ball.position.z);
+  const pressure = nearestOpponentDistance(ball.position, opponents);
+
+  if (distanceToGoal <= c.shootRange && Math.abs(ball.position.z) <= 8) {
+    return { action: 'shoot', reason: 'in-range', distanceToGoal, pressure };
+  }
+
+  let best = null;
+  for (const mate of teammates) {
+    if (mate === player || (player.id && mate.id === player.id)) continue;
+    if ((mate.role ?? 'mid') === 'gk') continue; // пас вратарю своим ИИ не отдаём
+
+    const advance = (mate.position.x - ball.position.x) * attackSide;
+    const distance = Math.hypot(mate.position.x - ball.position.x, mate.position.z - ball.position.z);
+    if (distance < 2.5 || distance > 17) continue;
+
+    const openness = Math.min(nearestOpponentDistance(mate.position, opponents), 8);
+    let lane = Infinity;
+    for (const opp of opponents) {
+      lane = Math.min(lane, distanceToSegment(opp.position, ball.position, mate.position));
+    }
+    lane = Math.min(lane, 8);
+
+    const score = advance * 0.6 + openness * 1.1 + lane * 0.9 - distance * 0.12;
+    if (!best || score > best.score) {
+      best = { targetId: mate.id ?? null, advance, openness, lane, score, distance };
+    }
+  }
+
+  const pressed = pressure <= c.pressureRadius;
+  if (best && best.lane >= c.passLaneClearance && best.openness >= c.passOpenness) {
+    const excellent = best.openness >= 4.2 && best.advance >= 3.5 && best.lane >= 2;
+    const progressive = best.advance >= 6 && best.lane >= 2.2;
+    if (pressed || excellent || progressive) {
+      return {
+        action: 'pass',
+        targetId: best.targetId,
+        reason: pressed ? 'pressure' : 'progress',
+        distanceToGoal,
+        pressure,
+        advance: best.advance,
+        openness: best.openness,
+        lane: best.lane,
+      };
+    }
+  }
+
+  return {
+    action: 'dribble',
+    reason: pressed ? 'pressed-no-option' : 'carry',
+    distanceToGoal,
+    pressure,
+  };
+}
+
+/**
+ * Целевая позиция футболиста на этот кадр: якорь, перехват, поддержка или вратарь.
+ * @param {{id?:string, role?:string, team?:string, home:{x:number,z:number}, position:{x:number,z:number}}} player
+ * @param {{position:{x:number,z:number}, velocity?:{x:number,z:number}, ownerTeam?:string|null, ownerId?:string|null}|null} ball
+ * @param {Array} teammates футболисты своей команды (включая себя)
+ * @param {Array} [opponents] соперники [{id?, role?, position}]
+ * @param {object} [cfg] настройки ИИ (CONFIG.ai)
+ * @param {number} [supportIndex] порядковый номер поддерживающего (для ширины открывания)
+ * @returns {{target:{x:number,z:number}, mode:'anchor'|'chase'|'carry'|'support'|'goalkeeper'}}
+ */
+export function computeMovementTarget(player, ball = null, teammates = [], cfg = {}, opponents = [], supportIndex = 0) {
+  const c = mergeCfg(cfg);
+  const attackSide = getAttackGoalSide(player.team ?? 'home');
+  const role = player.role ?? 'mid';
+
+  // Вратарь: базовая позиционная игра (полноценный вратарь — TASK 15)
+  if (role === 'gk') {
+    const ownGoalX = -attackSide * c.goalLineX;
+    let stepOut = c.gkStepOut;
+    let z = 0;
+    if (ball) {
+      const distToGoal = Math.hypot(ball.position.x - ownGoalX, ball.position.z);
+      const close = clamp(1 - distToGoal / c.gkCloseRange, 0, 1);
+      stepOut += close * (c.gkMaxStepOut - c.gkStepOut);
+      z = clamp(ball.position.z * c.gkBallZFactor, -c.gkMaxZ, c.gkMaxZ);
+    }
+    return { target: { x: ownGoalX + attackSide * stepOut, z }, mode: 'goalkeeper' };
+  }
+
+  // Якорь: домашняя позиция + командный сдвиг за мячом (блоком, ограниченно)
+  const anchor = {
+    x: player.home.x + (ball ? clamp(ball.position.x * c.ballShiftX, -c.ballShiftMaxX, c.ballShiftMaxX) : 0),
+    z: player.home.z + (ball ? clamp(ball.position.z * c.ballShiftZ, -c.ballShiftMaxZ, c.ballShiftMaxZ) : 0),
+  };
+
+  if (!ball) {
+    return { target: anchor, mode: 'anchor' };
+  }
+
+  // Сам ведёт мяч: идём к front-точке ворот соперника, обходя ближайшего соперника
+  if (ball.ownerId && player.id && ball.ownerId === player.id) {
+    let z = clamp(ball.position.z * 0.6, -7, 7);
+    const { opponent, distance } = nearestOpponent(ball.position, opponents);
+    if (opponent && distance < 5) {
+      z += (ball.position.z >= opponent.position.z ? 1.8 : -1.8);
+    }
+    return {
+      target: {
+        x: attackSide * (c.goalLineX - c.attackFrontDepth),
+        z: clamp(z, -(c.halfWidth - 1), c.halfWidth - 1),
+      },
+      mode: 'carry',
+    };
+  }
+
+  // Мяч у партнёра: открываемся в поддержку (TASK 13), а не на якорь
+  if (ball.ownerTeam && ball.ownerTeam === (player.team ?? 'home')) {
+    return {
+      target: computeSupportTarget(player, ball.position, opponents, supportIndex, c),
+      mode: 'support',
+    };
+  }
+
+  // Ранжируем полевых игроков своей команды по дистанции до мяча:
+  // прессинг/перехват делает ближайший, остальные не бегут за мячом бездумно.
+  const pool = (teammates?.length ? teammates : [player])
+    .filter((mate) => (mate.role ?? 'mid') !== 'gk');
+  if (!pool.length) return { target: anchor, mode: 'anchor' };
+
+  const ranked = pool
+    .map((mate) => ({
+      mate,
+      dist: Math.hypot(mate.position.x - ball.position.x, mate.position.z - ball.position.z),
+      isSelf: mate === player || (player.id && mate.id === player.id),
+    }))
+    .sort((a, b) => a.dist - b.dist);
+  const selfRank = ranked.findIndex((entry) => entry.isSelf);
+  const nearestDist = ranked[0].dist;
+
+  const predictedBall = {
+    x: clamp(ball.position.x + (ball.velocity?.x ?? 0) * c.chaseLeadTime, -(c.halfLength - 0.5), c.halfLength - 0.5),
+    z: clamp(ball.position.z + (ball.velocity?.z ?? 0) * c.chaseLeadTime, -(c.halfWidth - 0.5), c.halfWidth - 0.5),
+  };
+
+  // ── Защитный ИИ (TASK 14): мяч у соперника ──
+  const opponentOwns = Boolean(ball.ownerTeam) && ball.ownerTeam !== (player.team ?? 'home');
+  if (opponentOwns) {
+    // 1) Ближайший прессингует носителя с упреждением
+    if (selfRank === 0 && nearestDist <= c.pressRadius) {
+      return { target: predictedBall, mode: 'press' };
+    }
+    // 2) Второй — перекрывает направление к своим воротам (cover shadow)
+    if (selfRank === 1 && nearestDist <= c.pressRadius + 3) {
+      return {
+        target: {
+          x: clamp(ball.position.x - attackSide * c.coverDepth, -(c.halfLength - 0.5), c.halfLength - 0.5),
+          z: clamp(ball.position.z * 0.65, -(c.halfWidth - 0.5), c.halfWidth - 0.5),
+        },
+        mode: 'cover',
+      };
+    }
+    // 3) Защитник держит ближайшего соперника с голевой стороны
+    if (role === 'def') {
+      const { opponent, distance } = nearestOpponent(player.position, opponents);
+      if (opponent && distance <= c.markRadius) {
+        return {
+          target: {
+            x: clamp(opponent.position.x - attackSide * c.markGoalSideOffset, -(c.halfLength - 0.5), c.halfLength - 0.5),
+            z: clamp(opponent.position.z, -(c.halfWidth - 0.5), c.halfWidth - 0.5),
+          },
+          mode: 'mark',
+        };
+      }
+    }
+    // 4) Остальные проседают к своим воротам блоком (defensive anchor)
+    return {
+      target: {
+        x: clamp(anchor.x - attackSide * c.defensiveDrop, -(c.halfLength - 1), c.halfLength - 1),
+        z: clamp(
+          player.home.z * 0.7 + clamp(ball.position.z * (c.ballShiftZ + 0.15), -c.ballShiftMaxZ, c.ballShiftMaxZ),
+          -(c.halfWidth - 1), c.halfWidth - 1,
+        ),
+      },
+      mode: 'defend',
+    };
+  }
+
+  // Свободный мяч: к нему идёт только ближайший полевой игрок в радиусе
+  if (selfRank === 0 && nearestDist <= c.chaseRadius) {
+    return { target: predictedBall, mode: 'chase' };
+  }
+
+  return { target: anchor, mode: 'anchor' };
+}
+
+export class PlayerAI {
+  /**
+   * @param {{home:{x:number,z:number}, role?:string, team?:string, id?:string}} options
+   * @param {object} [config] CONFIG.ai (+ goalLineX/halfLength/halfWidth из поля)
+   */
+  constructor({ home, role = 'mid', team = 'home', id = null } = {}, config = {}) {
+    if (!home) throw new Error('PlayerAI: нужна домашняя позиция {home}');
+    this._home = { x: home.x, z: home.z };
+    this._role = role;
+    this._team = team;
+    this._id = id;
+    this._cfg = mergeCfg(config);
+    this._decisionTimer = 0.3; // первое решение — вскоре после получения мяча
+  }
+
+  /** Домашняя позиция (копия — менять через setHome). */
+  get home() {
+    return { ...this._home };
+  }
+
+  get role() {
+    return this._role;
+  }
+
+  get team() {
+    return this._team;
+  }
+
+  setHome(home) {
+    this._home = { x: home.x, z: home.z };
+  }
+
+  /**
+   * Следующая команда ввода и, для носителя, возможное намерение действия.
+   * @param {{position:{x:number,z:number}}} state состояние movement
+   * @param {object} [context]
+   * @param {{x:number,z:number}|null} [context.ballPosition] null — без мяча (только якорь)
+   * @param {{x:number,z:number}} [context.ballVelocity]
+   * @param {string|null} [context.ballOwnerTeam]
+   * @param {string|null} [context.ballOwnerId]
+   * @param {Array} [context.teammates] своя команда [{id, role, position}]
+   * @param {Array} [context.opponents] соперники [{id, role, position}]
+   * @param {number} [context.supportIndex] индекс поддерживающего при владении команды
+   * @param {number} [context.dt] шаг времени для таймера решений
+   * @returns {{move:{x:number,z:number}, sprint:boolean, distance:number, arrived:boolean,
+   *   target:{x:number,z:number}, mode:string, action:object|null}}
+   */
+  update(state, context = {}) {
+    const ball = context.ballPosition
+      ? {
+          position: context.ballPosition,
+          velocity: context.ballVelocity ?? { x: 0, z: 0 },
+          ownerTeam: context.ballOwnerTeam ?? null,
+          ownerId: context.ballOwnerId ?? null,
+        }
+      : null;
+
+    const descriptor = {
+      id: this._id, role: this._role, team: this._team,
+      home: this._home, position: state.position,
+    };
+
+    const { target, mode } = computeMovementTarget(
+      descriptor,
+      ball,
+      context.teammates ?? [],
+      this._cfg,
+      context.opponents ?? [],
+      context.supportIndex ?? 0,
+    );
+
+    // Решения носителя — по таймеру, не каждый кадр (TASK 13)
+    let action = null;
+    const dt = context.dt ?? 1 / 60;
+    if (mode === 'carry' && ball?.ownerId && this._id && ball.ownerId === this._id) {
+      this._decisionTimer -= dt;
+      if (this._decisionTimer <= 0) {
+        const decision = decideCarrierAction(
+          descriptor, ball, context.teammates ?? [], context.opponents ?? [], this._cfg,
+        );
+        this._decisionTimer = decision.action === 'dribble'
+          ? this._cfg.decisionInterval * 0.5
+          : this._cfg.decisionInterval;
+        if (decision.action !== 'dribble') action = decision;
+      }
+    } else {
+      this._decisionTimer = Math.min(this._decisionTimer, 0.25);
+    }
+
+    const input = computeHomeInput(state, target, {
+      ...this._cfg,
+      sprintDistance: (mode === 'chase' || mode === 'press') ? this._cfg.chaseSprintDistance : this._cfg.sprintDistance,
+    });
+    return { ...input, target, mode, action };
+  }
+}

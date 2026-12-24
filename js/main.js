@@ -1,0 +1,536 @@
+// main.js — точка входа (TASK 01–16).
+// Собирает все модули в работающую игру:
+//   Game (Three.js + цикл) -> CameraController(follow) -> Match (поле + системы) -> MatchUI (HUD)
+//
+// С TASK 11 на поле команды 5×5 (entities, состав — в roster.js): у каждого
+// футболиста своя модель, движение, аниматор, ведение/пас/удар и капсула в физике.
+// Управляет игроком один из домашних (PlayerSwitcher, Q — ближайший к мячу),
+// остальные действуют через PlayerAI (пока — возврат на позицию;
+// полноценный ИИ команд — Этап 3, TASK 12–15).
+
+import { CONFIG } from './config.js';
+import { Game } from './game.js';
+import { CameraController } from './cameraController.js';
+import { Match } from './match.js';
+import { PlayerController } from './playerController.js';
+import { BallPhysics } from './ballPhysics.js';
+import { MatchUI } from './matchUI.js';
+import { createFootballerModel } from './playerModel.js';
+import { getAnimationNames, loadGLTFModel, prepareModelForScene } from './modelLoader.js';
+import { AnimationController } from './animationController.js';
+import { PlayerMovement } from './playerMovement.js';
+import { DribbleController } from './dribbleController.js';
+import { PassController } from './passController.js';
+import { ShotController } from './shotController.js';
+import { PlayerAI } from './playerAI.js';
+import { PlayerSwitcher } from './playerSwitcher.js';
+import { GoalkeeperAI } from './goalkeeperAI.js';
+import { turnTowardAngle } from './utils.js';
+import { MatchState, MATCH_STATES, canPlayersMove, canActWithBall } from './matchState.js';
+import { buildRoster, getAttackGoalSide } from './roster.js';
+
+async function boot() {
+  const ui = new MatchUI();
+  ui.setLoading('Создание сцены и игрового цикла…');
+
+  window.addEventListener('error', (event) => {
+    ui.showError(event.message || 'Неизвестная ошибка');
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    ui.showError(event.reason?.message || String(event.reason));
+  });
+
+  const container = document.getElementById('game-container');
+  if (!container) throw new Error('Не найден контейнер #game-container');
+
+  const cameraController = new CameraController(CONFIG);
+  const game = new Game(container, CONFIG, cameraController);
+
+  const match = new Match(game.scene, CONFIG, {
+    maxAnisotropy: game.renderer.capabilities.getMaxAnisotropy(),
+  });
+  const pitch = match.buildPitchScene();
+
+  // Физика мяча на Rapier (TASK 06): мир, коллайдеры поля/ворот, меш мяча.
+  ui.setLoading('Инициализация физики Rapier…');
+  const ballPhysics = new BallPhysics(match.group, CONFIG.ball, pitch.dimensions, {
+    spawn: { x: CONFIG.ball.spawnX, z: 0 },
+    postRadius: CONFIG.pitch.postRadius,
+    boardOffset: CONFIG.stadium.boardOffset,
+    boardWallHeight: CONFIG.stadium.boardHeight,
+  });
+  await ballPhysics.init();
+
+  // Ворота для ударов (TASK 09): из тех же размеров поля, что и физика.
+  const shotGoals = [
+    { side: 1, x: pitch.dimensions.halfLength, z: 0, width: pitch.dimensions.goal.width, height: pitch.dimensions.goal.height },
+    { side: -1, x: -pitch.dimensions.halfLength, z: 0, width: pitch.dimensions.goal.width, height: pitch.dimensions.goal.height },
+  ];
+
+  // ── Футболисты (TASK 10–11): сущность = модель + движение + аниматор
+  //    + ведение/пас/удар + базовый ИИ. Состав и расстановка — roster.js. ──
+  const entities = [];
+  let switcher = null; // создастся после ростера; колбэки сущностей ссылаются на него
+
+  function createPlayerEntity({ id, name, team = 'home', role = 'mid', appearance, start, facing, home }) {
+    const model = createFootballerModel(appearance);
+    match.group.add(model.group);
+
+    const movement = new PlayerMovement({
+      halfLength: pitch.dimensions.halfLength,
+      halfWidth: pitch.dimensions.halfWidth,
+      tuning: { ...CONFIG.movement, startPosition: start, startFacing: facing },
+    });
+
+    const entity = {
+      id,
+      name,
+      team,
+      role,
+      group: model.group,
+      joints: model.joints,
+      movement,
+      home,
+      physicsIndex: entities.length,
+      lastMoved: null,
+      turning: false,
+    };
+    // Удобный доступ к живой позиции для свитчера/пасов
+    Object.defineProperty(entity, 'position', {
+      enumerable: true,
+      get: () => movement.state.position,
+    });
+
+    entity.animator = new AnimationController(model.joints, {
+      onStateChange: (state) => {
+        if (switcher?.controlled === entity) ui.setAnimationState(state);
+      },
+    });
+
+    entity.dribble = new DribbleController(
+      ballPhysics,
+      { ...CONFIG.dribbling, radius: CONFIG.ball.radius },
+      {
+        onPossessionChange: (owned) => {
+          if (switcher?.controlled === entity) ui.setPossession(owned);
+        },
+      },
+    );
+
+    entity.pass = new PassController(ballPhysics, entity.dribble, CONFIG.pass, {
+      getTeammates: () => entities
+        .filter((other) => other !== entity && other.team === entity.team)
+        .map((other) => ({
+          id: other.id,
+          position: other.movement.state.position,
+          velocity: other.movement.state.velocity,
+        })),
+      onPass: (result) => console.info(`[FOOTBALL SZN] пас (${entity.name})`, result),
+    });
+
+    entity.shot = new ShotController(
+      ballPhysics,
+      entity.dribble,
+      { ...CONFIG.shot, gravity: Math.abs(CONFIG.ball.gravity) },
+      {
+        getGoals: () => shotGoals,
+        // Бьём всегда по воротам соперника своей команды (TASK 11)
+        getAttackGoal: () => shotGoals.find((goal) => goal.side === getAttackGoalSide(entity.team)) ?? null,
+        onShotStart: () => entity.animator.shoot(),
+        onShot: (result) => console.info(`[FOOTBALL SZN] удар (${entity.name})`, result),
+      },
+    );
+
+    // Вратари — отдельный ИИ (TASK 15), остальные — PlayerAI (TASK 12–14)
+    entity.ai = def.role === 'gk'
+      ? new GoalkeeperAI(
+          { team: def.team, home },
+          {
+            ...CONFIG.goalkeeper,
+            goalLineX: pitch.dimensions.halfLength,
+            halfLength: pitch.dimensions.halfLength,
+            halfWidth: pitch.dimensions.halfWidth,
+          },
+        )
+      : new PlayerAI(
+          { home, role: def.role, team: def.team, id: def.id },
+          {
+            ...CONFIG.ai,
+            goalLineX: pitch.dimensions.halfLength,
+            halfLength: pitch.dimensions.halfLength,
+            halfWidth: pitch.dimensions.halfWidth,
+          },
+        );
+
+    entities.push(entity);
+
+    entity.group.position.set(start.x, 0, start.z);
+    entity.group.rotation.y = facing;
+    ballPhysics.setPlayerPose(start.x, start.z, entity.physicsIndex);
+    return entity;
+  }
+
+  // Расстановка 5×5 из roster.js; герой сохраняет исходную внешность (CONFIG.player)
+  for (const def of buildRoster()) {
+    createPlayerEntity({
+      ...def,
+      appearance: def.id === 'hero'
+        ? CONFIG.player
+        : {
+            ...CONFIG.player,
+            name: def.name,
+            number: def.number,
+            kit: { ...def.kit },
+            skin: def.skin,
+            hair: def.hair,
+          },
+    });
+  }
+
+  // Ручная проверка поз кнопками HUD: пока она активна, движение от клавиатуры
+  // не управляет аниматором активного игрока. Нажатие WASD возвращает управление.
+  let manualPose = false;
+  let turnDirection = 1;
+
+  // Переключение управляемого игрока (TASK 10): Q — ближайший к мячу.
+  // onSwitch обновляет HUD и сбрасывает ручную позу: новый игрок сразу под клавиатурой.
+  // Q переключает только внутри своей команды (TASK 11: соперники не в свитчере)
+  switcher = new PlayerSwitcher(entities.filter((entity) => entity.team === 'home'), {
+    getBallPosition: () => ballPhysics.getPosition(),
+    onSwitch: (next, previous) => {
+      manualPose = false;
+      ui.setPossession(next.dribble.hasPossession);
+      ui.setAnimationState(next.animator.state);
+      console.info(`[FOOTBALL SZN] управление: ${previous?.name ?? '?'} -> ${next.name}`);
+    },
+  });
+  ui.setPossession(false);
+
+  // ── Состояния матча (TASK 16): машина состояний + разводка с центра ──
+  function resetKickoffPositions() {
+    for (const entity of entities) {
+      entity.movement.state.position = { ...entity.home };
+      entity.movement.state.velocity = { x: 0, z: 0 };
+      entity.movement.state.facing = entity.team === 'away' ? -Math.PI / 2 : Math.PI / 2;
+      entity.dribble.reset();
+      entity.aiAction = null;
+      if (entity.animator.state === 'shoot' || entity.animator.state === 'dive') {
+        entity.animator.setState('idle');
+      }
+    }
+    switcher.setControlled(entities[0]);
+    manualPose = false;
+    ballPhysics.reset({ x: 0, y: CONFIG.ball.radius, z: 0 });
+  }
+
+  const PHASE_LABELS = {
+    [MATCH_STATES.MATCH_START]: 'МАТЧ СТАРТУЕТ…',
+    [MATCH_STATES.KICKOFF]: 'РАЗВОДКА С ЦЕНТРА',
+    [MATCH_STATES.IN_PLAY]: 'ИГРА ИДЁТ',
+    [MATCH_STATES.GOAL]: 'ГОЛ!',
+    [MATCH_STATES.RESTART]: 'ВОЗОБНОВЛЕНИЕ…',
+    [MATCH_STATES.MATCH_PAUSED]: 'ПАУЗА',
+    [MATCH_STATES.MATCH_FINISHED]: 'МАТЧ ЗАВЕРШЁН',
+  };
+
+  const matchState = new MatchState(
+    {
+      goalLineX: pitch.dimensions.halfLength,
+      goalWidth: pitch.dimensions.goal.width,
+      goalHeight: pitch.dimensions.goal.height,
+    },
+    {
+      onStateChange: (next) => {
+        ui.setMatchPhase(PHASE_LABELS[next] ?? next.toUpperCase());
+        if (next === MATCH_STATES.RESTART) resetKickoffPositions();
+        if (next === MATCH_STATES.KICKOFF) {
+          ui.setStatus('Разводка: подбеги к мячу и коснись его (WASD), чтобы начать игру.');
+        }
+        if (next === MATCH_STATES.IN_PLAY) {
+          ui.setStatus('Матч идёт! Q — сменить игрока · E — пас · Space — удар.');
+        }
+        if (next === MATCH_STATES.MATCH_PAUSED) {
+          ui.setStatus('Пауза. P — продолжить.');
+        }
+      },
+      onGoal: (team) => {
+        ui.setStatus(team === 'home' ? 'ГОЛ! Розовые забили!' : 'ГОЛ! Фиолетовые забили!');
+        console.info(`[FOOTBALL SZN] гол: ${team}`);
+      },
+    },
+  );
+  matchState.start();
+  resetKickoffPositions();
+
+  ui.bindAnimationControls({
+    onSelect: (state) => {
+      const entity = switcher.controlled;
+      if (!entity) return;
+      if (state === 'idle') {
+        manualPose = false;
+        entity.animator.setState('idle');
+      } else {
+        manualPose = true;
+        if (state === 'turn') {
+          entity.animator.turn(turnDirection);
+          turnDirection *= -1;
+        } else {
+          entity.animator.setState(state);
+        }
+      }
+    },
+  });
+  ui.setAnimationState('idle');
+
+  const playerController = new PlayerController(globalThis);
+  ui.bindPlayerController(playerController);
+  ui.bindResetCamera(() => cameraController.resetView());
+
+  // Тестовые кнопки мяча (TASK 06): сырой удар физикой к ближайшим воротам — диагностика;
+  // игровой удар — Space через ShotController сущности.
+  const resetBallNearPlayer = () => {
+    const state = switcher.controlled.movement.state;
+    const clampX = Math.max(-pitch.dimensions.halfLength + 0.6,
+      Math.min(pitch.dimensions.halfLength - 0.6,
+        state.position.x + Math.sin(state.facing) * 1.1));
+    const clampZ = Math.max(-pitch.dimensions.halfWidth + 0.6,
+      Math.min(pitch.dimensions.halfWidth - 0.6,
+        state.position.z + Math.cos(state.facing) * 1.1));
+    ballPhysics.reset({ x: clampX, y: CONFIG.ball.radius, z: clampZ });
+  };
+  const kickBallToGoal = () => {
+    const pos = ballPhysics.getPosition();
+    const goalX = pos.x >= 0 ? pitch.dimensions.halfLength : -pitch.dimensions.halfLength;
+    ballPhysics.kick({
+      direction: { x: goalX - pos.x, z: -pos.z },
+      power: 15,
+      lift: 2.2,
+    });
+  };
+  ui.bindBallControls({ onKick: kickBallToGoal, onReset: resetBallNearPlayer });
+
+  // Игровой шаг: ввод/Q -> движение и ИИ -> модели/капсулы -> камера -> ведение -> пас/удар.
+  // Регистрируется ДО BallPhysics: позы игроков уходят в Rapier в этом же кадре.
+  let prevSwitchPressed = false;
+  let prevShootPressed = false;
+  let prevPassPressed = false;
+  let prevPausePressed = false;
+
+  match.registerSystem({
+    update(dt) {
+      const snapshot = playerController.getStateSnapshot();
+      const inputMove = snapshot.move;
+
+      if (manualPose && (inputMove.x !== 0 || inputMove.z !== 0)) {
+        manualPose = false; // WASD вернул управление игроку
+      }
+
+      // Q — переключение на ближайшего к мячу (onSwitch обновляет HUD/ручную позу)
+      const switchPressed = snapshot.switchPlayer && !prevSwitchPressed;
+      prevSwitchPressed = snapshot.switchPlayer;
+      if (switchPressed) switcher.switchToNearestToBall();
+
+      const active = switcher.controlled;
+
+      // Контекст для ИИ неуправляемых: мяч и владелец — один снимок на кадр
+      const ballPosition = ballPhysics.getPosition();
+      const ballVelocity = ballPhysics.getVelocity();
+      const ownerEntity = entities.find((entity) => entity.dribble.hasPossession) ?? null;
+      const supporterIds = entities
+        .filter((entity) => entity.team === ownerEntity?.team && entity.id !== ownerEntity?.id)
+        .map((entity) => entity.id);
+
+      for (const entity of entities) {
+        entity.aiAction = null;
+        const isControlled = entity === active;
+        let move;
+        let sprint;
+        if (isControlled) {
+          const canMove = canPlayersMove(matchState.state) && !manualPose;
+          move = canMove ? inputMove : { x: 0, z: 0 };
+          sprint = snapshot.sprint && canMove;
+        } else if (matchState.state === MATCH_STATES.IN_PLAY) {
+          const aiInput = entity.ai.update(entity.movement.state, {
+            ballPosition,
+            ballVelocity,
+            ballOwnerTeam: ownerEntity?.team ?? null,
+            ballOwnerId: ownerEntity?.id ?? null,
+            teammates: entities
+              .filter((other) => other.team === entity.team)
+              .map((other) => ({ id: other.id, role: other.role, position: other.movement.state.position })),
+            opponents: entities
+              .filter((other) => other.team !== entity.team)
+              .map((other) => ({ id: other.id, role: other.role, position: other.movement.state.position })),
+            supportIndex: supporterIds.indexOf(entity.id),
+            dt,
+          });
+          entity.aiAction = aiInput.action ?? null;
+          move = aiInput.move;
+          sprint = aiInput.sprint;
+        } else {
+          // Вне чистой игры ИИ не действует: держит точку / тормозит (TASK 16)
+          move = { x: 0, z: 0 };
+          sprint = false;
+        }
+
+        const moved = entity.movement.update(dt, move, sprint);
+
+        // ИИ-вратарь всегда смотрит на мяч (а не по движению стрейфа) — TASK 15
+        if (entity.role === 'gk' && !isControlled) {
+          const desiredYaw = Math.atan2(ballPosition.x - moved.position.x, ballPosition.z - moved.position.z);
+          const newFacing = turnTowardAngle(moved.facing, desiredYaw, CONFIG.movement.turnRate * dt);
+          entity.movement.state.facing = newFacing;
+          moved.facing = newFacing;
+        }
+
+        entity.lastMoved = moved;
+        entity.group.position.set(moved.position.x, 0, moved.position.z);
+        ballPhysics.setPlayerPose(moved.position.x, moved.position.z, entity.physicsIndex);
+
+        // Yaw: в Turn моделью владеет аниматор — синхронизируем facing,
+        // чтобы после разворота движение продолжилось без скачка.
+        if (entity.animator.state === 'turn') {
+          entity.movement.state.facing = entity.group.rotation.y;
+          entity.turning = true;
+        } else {
+          entity.group.rotation.y = moved.facing;
+        }
+
+        if (!isControlled || !manualPose) {
+          entity.animator.setSpeed(moved.speed);
+        }
+        entity.animator.update(dt);
+
+        if (entity.turning && entity.animator.state !== 'turn') {
+          entity.movement.state.facing = entity.group.rotation.y;
+          entity.turning = false;
+        }
+      }
+
+      // Камера плавно следует за активным игроком (follow с инерцией):
+      // после переключения она сама «приезжает» к новому футболисту.
+      cameraController.setTarget(active.movement.state.position.x, 0, active.movement.state.position.z);
+
+      // Ведение: мячом владеет максимум один футболист (иначе два контроллера
+      // тянули бы мяч каждый к себе). Владелец обновляется по ходу цикла.
+      const ballPlayable = canActWithBall(matchState.state)
+        || matchState.state === MATCH_STATES.KICKOFF;
+      if (ballPlayable) {
+        let owner = entities.find((entity) => entity.dribble.hasPossession) ?? null;
+        for (const entity of entities) {
+          if (owner && entity !== owner) continue;
+          if (entity.shot.isPending) continue; // замах удара — пауза ведения
+          entity.dribble.update(dt, entity.lastMoved);
+          if (!owner && entity.dribble.hasPossession) owner = entity;
+        }
+      }
+
+      active.shot.update(dt);
+      active.pass.update(dt);
+
+      // Space — удар, E — пас: оба по фронту нажатия, в ручной позе не срабатывают.
+      const shootPressed = snapshot.shoot && !prevShootPressed;
+      prevShootPressed = snapshot.shoot;
+      const passPressed = snapshot.pass && !prevPassPressed;
+      prevPassPressed = snapshot.pass;
+
+      const aimDirection = (inputMove.x !== 0 || inputMove.z !== 0)
+        ? inputMove
+        : { x: Math.sin(active.lastMoved.facing), z: Math.cos(active.lastMoved.facing) };
+
+      let shotStarted = false;
+      if (shootPressed && !manualPose && canActWithBall(matchState.state)) {
+        shotStarted = active.shot.tryShoot(active.lastMoved, aimDirection).success;
+      }
+      if (!shotStarted && passPressed && !manualPose && canActWithBall(matchState.state)) {
+        active.pass.tryPass(active.lastMoved, aimDirection);
+      }
+
+      // Атакующий ИИ неуправляемых (TASK 13): намерение из ai.update исполняет main
+      for (const entity of entities) {
+        if (entity === active || !entity.aiAction || !canActWithBall(matchState.state)) continue;
+        const ballNow = ballPhysics.getPosition();
+        if (entity.aiAction.action === 'shoot') {
+          const goalX = getAttackGoalSide(entity.team) * pitch.dimensions.halfLength;
+          entity.shot.tryShoot(entity.lastMoved, { x: goalX - ballNow.x, z: -ballNow.z });
+        } else if (entity.aiAction.type === 'dive') {
+          // direction из goalkeeperAI — мировая сторона (знак по Z); корню нужен знак наклона
+          const tiltSign = Math.sign(Math.sin(entity.group.rotation.y)) || 1;
+          entity.animator.dive(entity.aiAction.direction * tiltSign);
+        } else if (entity.aiAction.type === 'catch') {
+          // Ловля: гасим скорость мяча и отдаём владение вратарю
+          const vel = ballPhysics.getVelocity();
+          ballPhysics.applyVelocityChange({ x: -vel.x * 0.85, y: -vel.y * 0.85, z: -vel.z * 0.85 });
+          entity.dribble.forceAcquire();
+        } else if (entity.aiAction.action === 'pass') {
+          const mate = entities.find((other) => other.id === entity.aiAction.targetId);
+          if (mate) {
+            entity.pass.tryPass(entity.lastMoved, {
+              x: mate.position.x - ballNow.x,
+              z: mate.position.z - ballNow.z,
+            });
+          }
+        }
+        entity.aiAction = null;
+      }
+    },
+  });
+
+  match.registerSystem(ballPhysics);
+
+  game.onUpdate = (dt, elapsed) => {
+    // Пауза читается даже на паузе (иначе нельзя было бы сняться с неё) — TASK 16/18
+    const snapshot = playerController.getStateSnapshot();
+    const pausePressed = snapshot.pause && !prevPausePressed;
+    prevPausePressed = snapshot.pause;
+    if (pausePressed) {
+      if (matchState.isPaused) matchState.resume();
+      else matchState.pause();
+    }
+
+    if (!matchState.isPaused) {
+      matchState.update(dt, {
+        ballPosition: ballPhysics.getPosition(),
+        ballSpeed: ballPhysics.getSpeed(),
+        ballTouched: entities.some((entity) => entity.dribble.hasPossession),
+      });
+      match.update(dt, elapsed);
+    }
+
+    cameraController.update(dt, elapsed);
+    ui.updateStats(game.getStats());
+  };
+
+  game.start();
+  ui.hideLoader();
+  ui.setStatus('TASK 16: состояния матча — смотри плашку сверху. P — пауза.');
+  console.info(
+    `[${CONFIG.app.title}] TASK 16 ready: состояния матча, игроков: ${entities.length}, мяч ${CONFIG.ball.radius} м, поле ${pitch.dimensions.length}×${pitch.dimensions.width}`,
+    { dimensions: pitch.dimensions, ...game.getStats() },
+  );
+
+  // Проверка системы загрузки GLB на CC0-примерной модели (не ставится в сцену:
+  // это тест загрузчика; сами футболисты сейчас — собственные модели playerModel.js).
+  loadGLTFModel('./assets/models/BaseCharacter.glb')
+    .then(({ scene, animations }) => {
+      const prepared = prepareModelForScene(scene, { targetHeight: CONFIG.player.height });
+      const names = getAnimationNames(animations);
+      ui.setGLTFStatus(`GLB загружен: ${names.length} анимаций (Idle, Walk, Run …)`, true);
+      console.info('[FOOTBALL SZN] GLTFLoader OK', { animations: names, scale: prepared.scale });
+    })
+    .catch((error) => {
+      console.warn('[FOOTBALL SZN] проверка GLTFLoader не удалась', error);
+      ui.setGLTFStatus('GLB: ошибка загрузки (см. консоль F12)', false);
+    });
+
+  return { game, match, cameraController, playerController, ballPhysics, ui, pitch, entities, switcher, matchState };
+}
+
+// Небольшая асинхронность, чтобы экран загрузки успел отрисоваться до старта.
+requestAnimationFrame(() => {
+  boot().catch((error) => {
+    const ui = new MatchUI();
+    ui.showError(error?.message || String(error));
+    console.error('[FOOTBALL SZN] boot failed', error);
+  });
+});
