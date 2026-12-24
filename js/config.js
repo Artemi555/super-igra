@@ -5,7 +5,7 @@
 export const CONFIG = Object.freeze({
   app: Object.freeze({
     title: 'FOOTBALL SZN',
-    stageLabel: 'Этап 1 · TASK 03 — Модель футболиста',
+    stageLabel: 'Этапы 1–5 выполнены · TASK 01–20 — готово',
   }),
 
   renderer: Object.freeze({
