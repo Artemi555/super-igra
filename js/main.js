@@ -1,4 +1,4 @@
-// main.js — точка входа (TASK 01–18).
+// main.js — точка входа (TASK 01–19).
 // Собирает все модули в работающую игру:
 //   Game (Three.js + цикл) -> CameraController(follow) -> Match (поле + системы) -> MatchUI (HUD)
 //
@@ -28,6 +28,7 @@ import { GoalkeeperAI } from './goalkeeperAI.js';
 import { turnTowardAngle } from './utils.js';
 import { MatchState, MATCH_STATES, canPlayersMove, canActWithBall } from './matchState.js';
 import { MatchClock, formatClock } from './matchClock.js';
+import { buildMatchResult, MatchResultStore } from './matchResult.js';
 import { buildRoster, getAttackGoalSide } from './roster.js';
 
 /**
@@ -249,10 +250,63 @@ async function boot() {
   // Часы, счёт и статистика матча (TASK 17)
   const clock = new MatchClock(CONFIG.match);
 
+  // Контракт результата матча (TASK 19): события голов с атрибуцией автора/ассиста,
+  // удары по игрокам и сохраняемый реестр результатов для будущей карьеры.
+  const resultStore = new MatchResultStore();
+  globalThis.__footballResults = resultStore;
+  const matchEvents = []; // {team, scorerId, assistId, second}
+  const playerShots = {}; // id игрока -> число зафиксированных ударов
+  let lastKick = null; // {type:'pass'|'shot', byId, byTeam, toId, at}
+  let kickBeforeLast = null;
+  const GOAL_ATTRIBUTION_WINDOW = 10; // сек: удар давнее 10 с голом не связывается
+
+  function noteKick(kick) {
+    kickBeforeLast = lastKick;
+    lastKick = kick;
+  }
+
+  function noteShot(entity) {
+    clock.registerShot(entity.team);
+    playerShots[entity.id] = (playerShots[entity.id] ?? 0) + 1;
+    noteKick({ type: 'shot', byId: entity.id, byTeam: entity.team, toId: null, at: clock.elapsed });
+  }
+
+  function attributeGoal(team) {
+    let scorerId = null;
+    let assistId = null;
+    if (lastKick?.type === 'shot' && lastKick.byTeam === team
+      && clock.elapsed - lastKick.at <= GOAL_ATTRIBUTION_WINDOW) {
+      scorerId = lastKick.byId;
+      const prev = kickBeforeLast;
+      if (prev?.type === 'pass' && prev.byTeam === team && prev.toId === scorerId && prev.byId !== scorerId) {
+        assistId = prev.byId;
+      }
+    }
+    matchEvents.push({ team, scorerId, assistId, second: clock.elapsed });
+  }
+
   function finishMatch() {
     if (matchState.state === MATCH_STATES.MATCH_FINISHED) return;
     matchState.finish();
     clock.finish();
+    // Контракт результата (TASK 19): собираем и сохраняем итог матча
+    const result = buildMatchResult({
+      players: entities.map((entity) => ({
+        id: entity.id, name: entity.name, team: entity.team, role: entity.role,
+      })),
+      score: clock.score,
+      goals: matchEvents,
+      playerShots: { ...playerShots },
+      statistics: {
+        shots: clock.shots,
+        possessionSeconds: clock.possessionSeconds,
+      },
+      settings: { durationSeconds: CONFIG.match.durationSeconds, mode: 'exhibition' },
+    });
+    resultStore.save(result);
+    globalThis.__footballLastResult = result;
+    console.info('[FOOTBALL SZN] результат матча сохранён', result);
+
     const { home, away } = clock.score;
     const winnerText = home > away
       ? 'Победа розовых!'
@@ -280,6 +334,10 @@ async function boot() {
   function startMatch() {
     atTitle = false;
     clock.reset();
+    matchEvents.length = 0;
+    for (const key of Object.keys(playerShots)) delete playerShots[key];
+    lastKick = null;
+    kickBeforeLast = null;
     ui.setScore(0, 0);
     ui.setClock(formatClock(0));
     ui.hideFinal();
@@ -330,6 +388,7 @@ async function boot() {
       },
       onGoal: (team) => {
         clock.registerGoal(team);
+        attributeGoal(team);
         ui.setScore(clock.score.home, clock.score.away);
         ui.setStatus(team === 'home' ? 'ГОЛ! Розовые забили!' : 'ГОЛ! Фиолетовые забили!');
         console.info(`[FOOTBALL SZN] гол: ${team}`, clock.score);
@@ -531,10 +590,13 @@ async function boot() {
       let shotStarted = false;
       if (shootPressed && !manualPose && canActWithBall(matchState.state)) {
         shotStarted = active.shot.tryShoot(active.lastMoved, aimDirection).success;
-        if (shotStarted) clock.registerShot(active.team);
+        if (shotStarted) noteShot(active);
       }
       if (!shotStarted && passPressed && !manualPose && canActWithBall(matchState.state)) {
-        active.pass.tryPass(active.lastMoved, aimDirection);
+        const passResult = active.pass.tryPass(active.lastMoved, aimDirection);
+        if (passResult?.success) {
+          noteKick({ type: 'pass', byId: active.id, byTeam: active.team, toId: passResult.targetId ?? null, at: clock.elapsed });
+        }
       }
 
       // Атакующий ИИ неуправляемых (TASK 13): намерение из ai.update исполняет main
@@ -544,7 +606,7 @@ async function boot() {
         if (entity.aiAction.action === 'shoot') {
           const goalX = getAttackGoalSide(entity.team) * pitch.dimensions.halfLength;
           const shotResult = entity.shot.tryShoot(entity.lastMoved, { x: goalX - ballNow.x, z: -ballNow.z });
-          if (shotResult?.success) clock.registerShot(entity.team);
+          if (shotResult?.success) noteShot(entity);
         } else if (entity.aiAction.type === 'dive') {
           // direction из goalkeeperAI — мировая сторона (знак по Z); корню нужен знак наклона
           const tiltSign = Math.sign(Math.sin(entity.group.rotation.y)) || 1;
@@ -557,10 +619,13 @@ async function boot() {
         } else if (entity.aiAction.action === 'pass') {
           const mate = entities.find((other) => other.id === entity.aiAction.targetId);
           if (mate) {
-            entity.pass.tryPass(entity.lastMoved, {
+            const passResult = entity.pass.tryPass(entity.lastMoved, {
               x: mate.position.x - ballNow.x,
               z: mate.position.z - ballNow.z,
             });
+            if (passResult?.success) {
+              noteKick({ type: 'pass', byId: entity.id, byTeam: entity.team, toId: passResult.targetId ?? null, at: clock.elapsed });
+            }
           }
         }
         entity.aiAction = null;
@@ -629,9 +694,9 @@ async function boot() {
 
   game.start();
   ui.hideLoader();
-  ui.setStatus('TASK 17: часы и счёт — на плашке сверху. P — пауза.');
+  ui.setStatus('TASK 19: результат матча сохраняется в localStorage (контракт для карьеры).');
   console.info(
-    `[${CONFIG.app.title}] TASK 17 ready: матч ${formatClock(CONFIG.match.durationSeconds)}, игроков: ${entities.length}, мяч ${CONFIG.ball.radius} м, поле ${pitch.dimensions.length}×${pitch.dimensions.width}`,
+    `[${CONFIG.app.title}] TASK 19 ready: матч ${formatClock(CONFIG.match.durationSeconds)}, игроков: ${entities.length}, мяч ${CONFIG.ball.radius} м, поле ${pitch.dimensions.length}×${pitch.dimensions.width}`,
     { dimensions: pitch.dimensions, ...game.getStats() },
   );
 
