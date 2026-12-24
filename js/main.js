@@ -487,6 +487,9 @@ async function boot() {
   let prevPausePressed = false;
   let prevEscapePressed = false;
   let prevSkillPressed = false;
+  let prevFakeShotPressed = false;
+  let prevRainbowPressed = false;
+  let prevRoulettePressed = false;
   let feintFrames = 0;
   let feintMove = null;
 
@@ -525,56 +528,55 @@ async function boot() {
           const canMove = canPlayersMove(matchState.state) && !manualPose;
           move = canMove ? inputMove : { x: 0, z: 0 };
           sprint = snapshot.sprint && canMove;
-          // Финт по F (апгрейд): резкий уход в сторону с мячом на ~0.3 с
+          // Финты — каждый на своей кнопке: F финт, G ложный удар,
+          // R радуга, T рулетка (комбинаций клавиш не нужно)
           const skillPressed = snapshot.skill && !prevSkillPressed;
           prevSkillPressed = snapshot.skill;
-          if (skillPressed && canMove && active.dribble.hasPossession && canActWithBall(matchState.state)) {
-            let skillHandled = false;
-            if (active.shot.isPending) {
-              // Ложный удар: отменяем замах и ПРОДОЛЖАЕМ в финт/радугу ниже —
-              // skillHandled не ставим, иначе игрок просто теряет удар
-              active.shot.cancelShot();
-            }
-            if (!skillHandled) {
-              const f0 = active.movement.state.facing;
-              const aheadDot = inputMove.x * Math.sin(f0) + inputMove.z * Math.cos(f0);
-              if (aheadDot < -0.3) {
-                // Назад + F: на малой скорости — радуга, на скорости — рулетка
-                skillHandled = active.lastMoved.speed >= 3
-                  ? executeRoulette(active)
-                  : executeRainbow(active);
-              }
-            }
-            if (!skillHandled) {
-            const f = active.movement.state.facing;
-            const ahead = { x: Math.sin(f), z: Math.cos(f) };
-            const right = { x: -Math.cos(f), z: Math.sin(f) };
-            const latInput = inputMove.x * right.x + inputMove.z * right.z;
-            let side;
-            if (Math.abs(latInput) > 0.1) {
-              side = Math.sign(latInput);
+          const fakeShotPressed = snapshot.fakeShot && !prevFakeShotPressed;
+          prevFakeShotPressed = snapshot.fakeShot;
+          const rainbowPressed = snapshot.rainbow && !prevRainbowPressed;
+          prevRainbowPressed = snapshot.rainbow;
+          const roulettePressed = snapshot.roulette && !prevRoulettePressed;
+          prevRoulettePressed = snapshot.roulette;
+          if ((skillPressed || fakeShotPressed || rainbowPressed || roulettePressed)
+            && canMove && active.dribble.hasPossession && canActWithBall(matchState.state)) {
+            if (rainbowPressed) {
+              executeRainbow(active);
+            } else if (roulettePressed) {
+              executeRoulette(active);
             } else {
-              let nearest = null;
-              let nd = Infinity;
-              for (const other of entities) {
-                if (other.team === active.team) continue;
-                const d = Math.hypot(
-                  other.movement.state.position.x - active.movement.state.position.x,
-                  other.movement.state.position.z - active.movement.state.position.z,
-                );
-                if (d < nd) { nd = d; nearest = other; }
+              // F (финт) / G (ложный удар): замах, если был, отменяем, чтобы
+              // игрок не пробил случайно, и уходим в сторону от соперника
+              if (active.shot.isPending) active.shot.cancelShot();
+              const f = active.movement.state.facing;
+              const ahead = { x: Math.sin(f), z: Math.cos(f) };
+              const right = { x: -Math.cos(f), z: Math.sin(f) };
+              const latInput = inputMove.x * right.x + inputMove.z * right.z;
+              let side;
+              if (Math.abs(latInput) > 0.1) {
+                side = Math.sign(latInput);
+              } else {
+                let nearest = null;
+                let nd = Infinity;
+                for (const other of entities) {
+                  if (other.team === active.team) continue;
+                  const d = Math.hypot(
+                    other.movement.state.position.x - active.movement.state.position.x,
+                    other.movement.state.position.z - active.movement.state.position.z,
+                  );
+                  if (d < nd) { nd = d; nearest = other; }
+                }
+                const latOpp = nearest
+                  ? (nearest.movement.state.position.x - active.movement.state.position.x) * right.x
+                    + (nearest.movement.state.position.z - active.movement.state.position.z) * right.z
+                  : 0;
+                side = latOpp >= 0 ? -1 : 1; // уходим от соперника
               }
-              const latOpp = nearest
-                ? (nearest.movement.state.position.x - active.movement.state.position.x) * right.x
-                  + (nearest.movement.state.position.z - active.movement.state.position.z) * right.z
-                : 0;
-              side = latOpp >= 0 ? -1 : 1; // уходим от соперника
-            }
-            const mx = ahead.x + right.x * side * 1.35;
-            const mz = ahead.z + right.z * side * 1.35;
-            const len = Math.hypot(mx, mz) || 1;
-            feintMove = { x: mx / len, z: mz / len };
-            feintFrames = 18;
+              const mx = ahead.x + right.x * side * 1.35;
+              const mz = ahead.z + right.z * side * 1.35;
+              const len = Math.hypot(mx, mz) || 1;
+              feintMove = { x: mx / len, z: mz / len };
+              feintFrames = 18;
             }
           }
           if (feintFrames > 0) {

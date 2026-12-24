@@ -12,7 +12,7 @@
 export const GAME_CODES = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD',
   'ShiftLeft', 'ShiftRight',
-  'KeyE', 'KeyQ', 'KeyF', 'KeyP', 'KeyC',
+  'KeyE', 'KeyQ', 'KeyF', 'KeyP', 'KeyC', 'KeyG', 'KeyR', 'KeyT',
   'Space', 'Escape',
 ]);
 
@@ -94,6 +94,9 @@ export class PlayerController {
       passCall: this._keys.has('KeyC'), // отдельная кнопка: пас / попросить мяч у партнёра
       switchPlayer: this._keys.has('KeyQ'),
       skill: this._keys.has('KeyF'),
+      fakeShot: this._keys.has('KeyG'), // ложный удар с мячом (отмена замаха + финт)
+      rainbow: this._keys.has('KeyR'), // радуга через соперника
+      roulette: this._keys.has('KeyT'), // марсельская рулетка с разворотом
       pause: this._keys.has('KeyP'),
       escape: this._keys.has('Escape'),
       shoot: this._keys.has('Space'),

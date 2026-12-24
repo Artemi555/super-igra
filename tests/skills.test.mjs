@@ -150,6 +150,14 @@ describe('апгрейд-4 — проводка кнопки C и рук вра�
     assert.ok(src.includes('passCall'), 'снимок отдаёт passCall');
   });
 
+  it('playerController: финты на своих кнопках G/R/T в снимке', () => {
+    const src = read('../js/playerController.js');
+    for (const [code, field] of [['KeyG', 'fakeShot'], ['KeyR', 'rainbow'], ['KeyT', 'roulette']]) {
+      assert.ok(src.includes(`'${code}'`), `${code} перехвачена у браузера`);
+      assert.ok(src.includes(field), `снимок отдаёт ${field}`);
+    }
+  });
+
   it('main: C — пас/просьба паса, вратарь держит мяч в руках (holdingBall)', () => {
     const src = read('../js/main.js');
     assert.ok(src.includes('passCallPressed'), 'фронт кнопки C обрабатывается');
@@ -158,5 +166,12 @@ describe('апгрейд-4 — проводка кнопки C и рук вра�
     assert.ok(src.includes('cancelShot'), 'ложный удар человека отменяет замах');
     assert.ok(src.includes('executeRainbow') && src.includes('executeRoulette'),
       'радуга и рулетка исполняются в main');
+  });
+
+  it('main: G/R/T — отдельные кнопки финтов без комбинаций', () => {
+    const src = read('../js/main.js');
+    assert.ok(src.includes('fakeShotPressed') && src.includes('rainbowPressed') && src.includes('roulettePressed'),
+      'фронты кнопок G/R/T обрабатываются в main');
+    assert.ok(!src.includes('aheadDot < -0.3'), 'комбинации «назад+F» больше нет — финты просто на кнопках');
   });
 });
