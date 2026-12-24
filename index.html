@@ -41,7 +41,7 @@
   <!-- Логотип -->
   <header class="brand">
     <div class="brand__title">FOOTBALL <span>SZN</span></div>
-    <div class="brand__subtitle">Этап 4 · TASK 17 — Счёт и таймер</div>
+    <div class="brand__subtitle">Этап 4 · TASK 18 — Пауза и UI</div>
   </header>
 
   <!-- Плашка матча: фаза, часы и счёт (TASK 16–17) -->
@@ -59,6 +59,26 @@
     <p class="match-final__winner" id="final-winner"></p>
     <dl class="match-final__stats" id="final-stats"></dl>
     <button class="btn match-final__btn" id="btn-rematch" type="button">Играть снова</button>
+  </div>
+
+  <!-- Экран паузы (TASK 18): продолжение / заново / выход в меню -->
+  <div class="match-final match-pause is-hidden" id="match-pause" role="dialog" aria-labelledby="pause-title">
+    <h2 class="match-final__title" id="pause-title">ПАУЗА</h2>
+    <p class="match-pause__score" id="pause-score">0 : 0 · 00:00</p>
+    <div class="match-pause__buttons">
+      <button class="btn match-final__btn" id="btn-resume" type="button">Продолжить</button>
+      <button class="btn match-pause__btn" id="btn-restart-match" type="button">Начать заново</button>
+      <button class="btn match-pause__btn" id="btn-exit-match" type="button">В главное меню</button>
+    </div>
+    <p class="match-pause__hint">P или Esc — продолжить</p>
+  </div>
+
+  <!-- Титульный экран (TASK 18): старт матча и выход из матча ведут сюда -->
+  <div class="match-final match-title" id="match-title" role="dialog" aria-labelledby="title-heading">
+    <h2 class="match-final__title" id="title-heading">FOOTBALL SZN</h2>
+    <p class="match-title__sub">Матч 5×5: розовые против фиолетовых</p>
+    <button class="btn match-final__btn" id="btn-play" type="button">Начать матч</button>
+    <p class="match-pause__hint">WASD — движение · Shift — ускорение · E — пас · Space — удар · Q — игрок · P/Esc — пауза</p>
   </div>
 
   <!-- Статистика движка -->
@@ -122,7 +142,7 @@
       <span class="key-chip key-chip--wide" data-key="Space">Space</span>
     </div>
     <p class="possession"><span class="dot dot--off" id="possession-dot"></span><span id="possession-text">Мяч свободен</span></p>
-    <p>WASD — движение · Shift — ускорение · E — пас · Space — удар (W/S — в угол) · Q — сменить игрока. Отпусти клавиши — игрок остановится.<br>Кнопки мяча — в панели «Движок» (тест физики / мяч перед игроком).</p>
+    <p>WASD — движение · Shift — ускорение · E — пас · Space — удар (W/S — в угол) · Q — сменить игрока · P/Esc — пауза. Отпусти клавиши — игрок остановится.<br>Кнопки мяча — в панели «Движок» (тест физики / мяч перед игроком).</p>
   </footer>
 
   <noscript>

@@ -13,7 +13,7 @@ export const GAME_CODES = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD',
   'ShiftLeft', 'ShiftRight',
   'KeyE', 'KeyQ', 'KeyF', 'KeyP',
-  'Space',
+  'Space', 'Escape',
 ]);
 
 export class PlayerController {
@@ -94,6 +94,7 @@ export class PlayerController {
       switchPlayer: this._keys.has('KeyQ'),
       skill: this._keys.has('KeyF'),
       pause: this._keys.has('KeyP'),
+      escape: this._keys.has('Escape'),
       shoot: this._keys.has('Space'),
       move: this.getMoveVector(),
     };

@@ -118,6 +118,46 @@
   cursor: pointer;
 }
 
+/* Экран паузы и титульный экран (TASK 18) — та же панельная база, что у финала. */
+.match-pause__score {
+  font-family: "Arial Black", "Segoe UI", system-ui, sans-serif;
+  font-size: 20px;
+  font-weight: 900;
+  color: #fff;
+  margin: 0 0 16px;
+}
+
+.match-pause__buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.match-pause__btn {
+  font-size: 14px;
+  font-weight: 800;
+  padding: 9px 22px;
+  cursor: pointer;
+  background: transparent;
+  color: #cfc9ee;
+  border-color: rgba(154, 147, 189, 0.55);
+  box-shadow: none;
+}
+
+.match-pause__hint {
+  font-size: 11px;
+  color: #9a93bd;
+  margin: 14px 0 0;
+}
+
+.match-title__sub {
+  font-size: 14px;
+  font-weight: 700;
+  color: #cfc9ee;
+  margin: 0 0 18px;
+}
+
 .match-pill__hint {
   font-size: 11px;
   color: #9a93bd;

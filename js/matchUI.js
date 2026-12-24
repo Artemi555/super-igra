@@ -35,6 +35,13 @@ export class MatchUI {
       finalWinner: root.getElementById('final-winner'),
       finalStats: root.getElementById('final-stats'),
       rematchBtn: root.getElementById('btn-rematch'),
+      pausePanel: root.getElementById('match-pause'),
+      pauseScore: root.getElementById('pause-score'),
+      resumeBtn: root.getElementById('btn-resume'),
+      restartBtn: root.getElementById('btn-restart-match'),
+      exitBtn: root.getElementById('btn-exit-match'),
+      titlePanel: root.getElementById('match-title'),
+      playBtn: root.getElementById('btn-play'),
     };
 
     this._keyChips = new Map();
@@ -207,6 +214,51 @@ export class MatchUI {
   /** Кнопка «Играть снова» (TASK 17): рематч целиком делает main. */
   bindRematch(handler) {
     this._els.rematchBtn?.addEventListener('click', handler);
+  }
+
+  // --- Слои экранов (TASK 18): финал > пауза > титульный > игра.
+  // Esc в main закрывает/открывает верхний слой по этим флагам.
+
+  get finalVisible() {
+    return Boolean(this._els.finalPanel && !this._els.finalPanel.classList.contains('is-hidden'));
+  }
+
+  get pauseVisible() {
+    return Boolean(this._els.pausePanel && !this._els.pausePanel.classList.contains('is-hidden'));
+  }
+
+  get titleVisible() {
+    return Boolean(this._els.titlePanel && !this._els.titlePanel.classList.contains('is-hidden'));
+  }
+
+  /** Экран паузы (TASK 18): scoreText — "2 : 1 · 01:23". */
+  showPause(scoreText) {
+    if (this._els.pauseScore) this._els.pauseScore.textContent = scoreText ?? '';
+    this._els.pausePanel?.classList.remove('is-hidden');
+  }
+
+  hidePause() {
+    this._els.pausePanel?.classList.add('is-hidden');
+  }
+
+  /** Кнопки паузы: продолжить / начать заново / выйти в главное меню. */
+  bindPauseButtons({ onResume, onRestart, onExit } = {}) {
+    this._els.resumeBtn?.addEventListener('click', () => onResume?.());
+    this._els.restartBtn?.addEventListener('click', () => onRestart?.());
+    this._els.exitBtn?.addEventListener('click', () => onExit?.());
+  }
+
+  showTitle() {
+    this._els.titlePanel?.classList.remove('is-hidden');
+  }
+
+  hideTitle() {
+    this._els.titlePanel?.classList.add('is-hidden');
+  }
+
+  /** Кнопка «Начать матч» на титульном экране. */
+  bindPlay(handler) {
+    this._els.playBtn?.addEventListener('click', handler);
   }
 
   /** Индикатор владения мячом активным игроком (TASK 07, TASK 10) в подсказках управления. */

@@ -1,4 +1,4 @@
-// main.js — точка входа (TASK 01–17).
+// main.js — точка входа (TASK 01–18).
 // Собирает все модули в работающую игру:
 //   Game (Three.js + цикл) -> CameraController(follow) -> Match (поле + системы) -> MatchUI (HUD)
 //
@@ -29,6 +29,18 @@ import { turnTowardAngle } from './utils.js';
 import { MatchState, MATCH_STATES, canPlayersMove, canActWithBall } from './matchState.js';
 import { MatchClock, formatClock } from './matchClock.js';
 import { buildRoster, getAttackGoalSide } from './roster.js';
+
+/**
+ * Решение по Esc (TASK 18): верхний слой первым.
+ *   финал виден или матч завершён -> 'none' (Esc не закрывает итог)
+ *   пауза активна                  -> 'resume' (Esc продолжает)
+ *   иначе                          -> 'pause' (Esc открывает паузу)
+ * Чистая функция — покрыта тестом task18 без запуска игры.
+ */
+export function resolveEscapeAction({ finalVisible = false, paused = false, finished = false } = {}) {
+  if (finalVisible || finished) return 'none';
+  return paused ? 'resume' : 'pause';
+}
 
 async function boot() {
   const ui = new MatchUI();
@@ -260,6 +272,36 @@ async function boot() {
     ui.setStatus('Матч завершён! Кнопка «Играть снова» — реванш.');
   }
 
+  // Титульный экран (TASK 18): стартовая точка и цель «выхода из матча».
+  // Пока atTitle=true, onUpdate не двигает ни часы/состояния, ни системы:
+  // мяч, игроки и ИИ заморожены на расстановке, сцена просто рендерится.
+  let atTitle = true;
+
+  function startMatch() {
+    atTitle = false;
+    clock.reset();
+    ui.setScore(0, 0);
+    ui.setClock(formatClock(0));
+    ui.hideFinal();
+    ui.hidePause();
+    ui.hideTitle();
+    matchState.reset();
+    resetKickoffPositions();
+  }
+
+  function exitToTitle() {
+    atTitle = true;
+    clock.reset();
+    ui.setScore(0, 0);
+    ui.setClock(formatClock(0));
+    ui.hideFinal();
+    ui.hidePause();
+    matchState.reset();
+    resetKickoffPositions();
+    ui.showTitle();
+    ui.setStatus('Главное меню. Нажми «Начать матч».');
+  }
+
   const matchState = new MatchState(
     {
       goalLineX: pitch.dimensions.halfLength,
@@ -269,6 +311,12 @@ async function boot() {
     {
       onStateChange: (next) => {
         ui.setMatchPhase(PHASE_LABELS[next] ?? next.toUpperCase());
+        // Экран паузы следует за состоянием (TASK 18): пауза -> показать со счётом, выход -> скрыть
+        if (next === MATCH_STATES.MATCH_PAUSED) {
+          ui.showPause(`${clock.score.home} : ${clock.score.away} · ${formatClock(clock.elapsed)}`);
+        } else {
+          ui.hidePause();
+        }
         if (next === MATCH_STATES.RESTART) resetKickoffPositions();
         if (next === MATCH_STATES.KICKOFF) {
           ui.setStatus('Разводка: подбеги к мячу и коснись его (WASD), чтобы начать игру.');
@@ -291,18 +339,17 @@ async function boot() {
   matchState.start();
   resetKickoffPositions();
 
-  // Табло и рематч (TASK 17)
+  // Табло и экраны (TASK 17–18): рематч, кнопки паузы, титульный старт
   ui.setScore(0, 0);
   ui.setClock(formatClock(0));
-  ui.bindRematch(() => {
-    clock.reset();
-    ui.setScore(0, 0);
-    ui.setClock(formatClock(0));
-    ui.hideFinal();
-    matchState.reset();
-    resetKickoffPositions();
-    ui.setStatus('Новый матч! Разводка с центра.');
+  ui.bindRematch(() => startMatch());
+  ui.bindPauseButtons({
+    onResume: () => { if (matchState.isPaused) matchState.resume(); },
+    onRestart: () => startMatch(),
+    onExit: () => exitToTitle(),
   });
+  ui.bindPlay(() => startMatch());
+  ui.showTitle(); // boot встречает титульным экраном — матч начнётся по кнопке
 
   ui.bindAnimationControls({
     onSelect: (state) => {
@@ -357,6 +404,7 @@ async function boot() {
   let prevShootPressed = false;
   let prevPassPressed = false;
   let prevPausePressed = false;
+  let prevEscapePressed = false;
 
   match.registerSystem({
     update(dt) {
@@ -527,12 +575,28 @@ async function boot() {
     const snapshot = playerController.getStateSnapshot();
     const pausePressed = snapshot.pause && !prevPausePressed;
     prevPausePressed = snapshot.pause;
-    if (pausePressed) {
+    if (pausePressed && !atTitle) {
       if (matchState.isPaused) matchState.resume();
       else matchState.pause();
     }
 
-    if (!matchState.isPaused) {
+    // Esc — верхний слой первым (TASK 18): итог матча не закрывается,
+    // пауза снимается, в игре Esc открывает паузу. На титульном — ничего.
+    const escPressed = snapshot.escape && !prevEscapePressed;
+    prevEscapePressed = snapshot.escape;
+    if (escPressed && !atTitle) {
+      const action = resolveEscapeAction({
+        finalVisible: ui.finalVisible,
+        paused: matchState.isPaused,
+        finished: matchState.state === MATCH_STATES.MATCH_FINISHED,
+      });
+      if (action === 'resume') matchState.resume();
+      else if (action === 'pause') matchState.pause();
+    }
+
+    // На паузе и на титульном экране мир заморожен: ни часы, ни мяч (BallPhysics
+    // — система match), ни ИИ не двигаются; рендер и камера продолжают работать.
+    if (!matchState.isPaused && !atTitle) {
       // Часы идут, пока матч «жив» (TASK 17): Kickoff/InPlay/Goal/Restart.
       // Владение мячом копим по текущему владельцу — для финальной статистики.
       const clockRunning =
