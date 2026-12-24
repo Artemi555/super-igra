@@ -57,7 +57,7 @@ export function buildRoster() {
   // ── Домашние (форма розовая, атака на восток) ──
   add({
     id: 'hero', name: 'Hero', team: 'home', role: 'mid', number: 10,
-    kit: HOME_KIT, start: { x: -1.5, z: 0 }, facing: FACING_EAST,
+    kit: HOME_KIT, start: { x: -3.5, z: 0 }, facing: FACING_EAST,
   });
   add({
     id: 'home-gk', name: 'Home GK', team: 'home', role: 'gk', number: 1,
@@ -91,7 +91,9 @@ export function buildRoster() {
   });
   add({
     id: 'away-mid-10', name: 'Away MF10', team: 'away', role: 'mid', number: 10,
-    kit: AWAY_KIT, start: { x: 4.5, z: 1.5 }, facing: FACING_WEST,
+    // Зеркало героя (-1.5, 0) -> (1.5, 0): раньше гостевой полузащитник стоял
+    // на 6 м глубже и гости системно проигрывали центр (апгрейд баланса).
+    kit: AWAY_KIT, start: { x: 3.5, z: 0 }, facing: FACING_WEST,
   });
   add({
     id: 'away-fw-9', name: 'Away FW9', team: 'away', role: 'fwd', number: 9,

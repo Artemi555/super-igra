@@ -37,6 +37,7 @@ export const DEFAULT_GK_CONFIG = Object.freeze({
   catchRadius: 1.35,
   catchMaxSpeed: 12.5,
   catchCooldown: 1.2,
+  distributeHoldTime: 0.6, // держит мяч после ловли, затем выносит вперёд
   reactSprintDistance: 1.2,
   positionSprintDistance: 3.5,
   gravity: 9.81,
@@ -158,6 +159,7 @@ export class GoalkeeperAI {
     this._prevMode = 'position';
     this._diveCooldown = 0;
     this._catchCooldown = 0;
+    this._holdTime = 0;
   }
 
   get team() {
@@ -189,6 +191,18 @@ export class GoalkeeperAI {
 
     let action = null;
 
+    // Распределение после ловли: вратарь держит мяч недолго и выносит его
+    // вперёд (action distribute исполняет main). Без этого вратарь стоял
+    // с мячом у ворот до потери/вечной перепасовки у штрафной.
+    const holdingBall = ball
+      && context.ballOwnerTeam === this._team
+      && Math.hypot(ball.position.x - state.position.x, ball.position.z - state.position.z) < 1.6;
+    this._holdTime = holdingBall ? this._holdTime + dt : 0;
+    if (holdingBall && this._holdTime >= c.distributeHoldTime) {
+      action = { type: 'distribute' };
+      this._holdTime = 0;
+    }
+
     // Бросок: событие перехода в dive, не чаще раза в diveCooldown
     if (mode === 'dive' && this._prevMode !== 'dive' && this._diveCooldown <= 0) {
       action = {
@@ -200,7 +214,7 @@ export class GoalkeeperAI {
     this._prevMode = mode;
 
     // Ловля: мяч рядом, не проходит сквозь вратаря, скорость умеренная, впереди линии ворот
-    if (ball && this._catchCooldown <= 0) {
+    if (ball && !holdingBall && this._catchCooldown <= 0) {
       const dx = ball.position.x - state.position.x;
       const dz = ball.position.z - state.position.z;
       const horizDist = Math.hypot(dx, dz);

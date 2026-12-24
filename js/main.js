@@ -72,6 +72,7 @@ async function boot() {
     postRadius: CONFIG.pitch.postRadius,
     boardOffset: CONFIG.stadium.boardOffset,
     boardWallHeight: CONFIG.stadium.boardHeight,
+    boardPhysicsHeight: CONFIG.stadium.boardPhysicsHeight,
   });
   await ballPhysics.init();
 
@@ -233,6 +234,7 @@ async function boot() {
       }
     }
     switcher.setControlled(entities[0]);
+    incomingPass = null;
     manualPose = false;
     ballPhysics.reset({ x: 0, y: CONFIG.ball.radius, z: 0 });
   }
@@ -258,6 +260,7 @@ async function boot() {
   const playerShots = {}; // id игрока -> число зафиксированных ударов
   let lastKick = null; // {type:'pass'|'shot', byId, byTeam, toId, at}
   let kickBeforeLast = null;
+  let incomingPass = null; // {targetId, team, expiresAt} — летящий пас для ИИ-приёма (апгрейд)
   const GOAL_ATTRIBUTION_WINDOW = 10; // сек: удар давнее 10 с голом не связывается
 
   function noteKick(kick) {
@@ -464,6 +467,9 @@ async function boot() {
   let prevPassPressed = false;
   let prevPausePressed = false;
   let prevEscapePressed = false;
+  let prevSkillPressed = false;
+  let feintFrames = 0;
+  let feintMove = null;
 
   match.registerSystem({
     update(dt) {
@@ -485,6 +491,7 @@ async function boot() {
       const ballPosition = ballPhysics.getPosition();
       const ballVelocity = ballPhysics.getVelocity();
       const ownerEntity = entities.find((entity) => entity.dribble.hasPossession) ?? null;
+      if (ownerEntity) incomingPass = null; // мяч у кого-то — летящего паса больше нет
       const supporterIds = entities
         .filter((entity) => entity.team === ownerEntity?.team && entity.id !== ownerEntity?.id)
         .map((entity) => entity.id);
@@ -498,6 +505,45 @@ async function boot() {
           const canMove = canPlayersMove(matchState.state) && !manualPose;
           move = canMove ? inputMove : { x: 0, z: 0 };
           sprint = snapshot.sprint && canMove;
+          // Финт по F (апгрейд): резкий уход в сторону с мячом на ~0.3 с
+          const skillPressed = snapshot.skill && !prevSkillPressed;
+          prevSkillPressed = snapshot.skill;
+          if (skillPressed && canMove && active.dribble.hasPossession && canActWithBall(matchState.state)) {
+            const f = active.movement.state.facing;
+            const ahead = { x: Math.sin(f), z: Math.cos(f) };
+            const right = { x: -Math.cos(f), z: Math.sin(f) };
+            const latInput = inputMove.x * right.x + inputMove.z * right.z;
+            let side;
+            if (Math.abs(latInput) > 0.1) {
+              side = Math.sign(latInput);
+            } else {
+              let nearest = null;
+              let nd = Infinity;
+              for (const other of entities) {
+                if (other.team === active.team) continue;
+                const d = Math.hypot(
+                  other.movement.state.position.x - active.movement.state.position.x,
+                  other.movement.state.position.z - active.movement.state.position.z,
+                );
+                if (d < nd) { nd = d; nearest = other; }
+              }
+              const latOpp = nearest
+                ? (nearest.movement.state.position.x - active.movement.state.position.x) * right.x
+                  + (nearest.movement.state.position.z - active.movement.state.position.z) * right.z
+                : 0;
+              side = latOpp >= 0 ? -1 : 1; // уходим от соперника
+            }
+            const mx = ahead.x + right.x * side * 1.35;
+            const mz = ahead.z + right.z * side * 1.35;
+            const len = Math.hypot(mx, mz) || 1;
+            feintMove = { x: mx / len, z: mz / len };
+            feintFrames = 18;
+          }
+          if (feintFrames > 0) {
+            move = feintMove;
+            sprint = true;
+            feintFrames--;
+          }
         } else if (matchState.state === MATCH_STATES.IN_PLAY) {
           const aiInput = entity.ai.update(entity.movement.state, {
             ballPosition,
@@ -511,6 +557,9 @@ async function boot() {
               .filter((other) => other.team !== entity.team)
               .map((other) => ({ id: other.id, role: other.role, position: other.movement.state.position })),
             supportIndex: supporterIds.indexOf(entity.id),
+            incomingPass: incomingPass && clock.elapsed <= incomingPass.expiresAt
+              ? { targetId: incomingPass.targetId, team: incomingPass.team }
+              : null,
             dt,
           });
           entity.aiAction = aiInput.action ?? null;
@@ -596,6 +645,9 @@ async function boot() {
         const passResult = active.pass.tryPass(active.lastMoved, aimDirection);
         if (passResult?.success) {
           noteKick({ type: 'pass', byId: active.id, byTeam: active.team, toId: passResult.targetId ?? null, at: clock.elapsed });
+          if (passResult.targetId) {
+            incomingPass = { targetId: passResult.targetId, team: active.team, expiresAt: clock.elapsed + 2.5 };
+          }
         }
       }
 
@@ -616,6 +668,29 @@ async function boot() {
           const vel = ballPhysics.getVelocity();
           ballPhysics.applyVelocityChange({ x: -vel.x * 0.85, y: -vel.y * 0.85, z: -vel.z * 0.85 });
           entity.dribble.forceAcquire();
+        } else if (entity.aiAction.type === 'distribute') {
+          // Вынос после ловли: вратарь отпускает мяч далеко вперёд на фланг,
+          // подальше от ближайшего соперника (сборные бегут на подбор/приём)
+          const vel = ballPhysics.getVelocity();
+          ballPhysics.setVelocity({ x: 0, y: vel.y, z: 0 });
+          entity.dribble.release();
+          const side = getAttackGoalSide(entity.team);
+          // Цель выноса — самый выдвинутый партнёр (мяч не болтается слабым
+          // в ноги ближайшему сопернику и не возвращается петлёй к вратарю)
+          let bestMate = null;
+          let bestProgress = -Infinity;
+          for (const other of entities) {
+            if (other.team !== entity.team || other === entity || other.role === 'gk') continue;
+            const progress = other.position.x * side;
+            if (progress > bestProgress) { bestProgress = progress; bestMate = other; }
+          }
+          const dirX = bestMate ? bestMate.position.x - ballNow.x : side * 10;
+          const dirZ = bestMate ? bestMate.position.z - ballNow.z : 0;
+          ballPhysics.kick({
+            direction: { x: dirX, z: dirZ },
+            power: CONFIG.goalkeeper.distributePower ?? 17,
+            lift: CONFIG.goalkeeper.distributeLift ?? 3,
+          });
         } else if (entity.aiAction.action === 'pass') {
           const mate = entities.find((other) => other.id === entity.aiAction.targetId);
           if (mate) {
@@ -625,6 +700,9 @@ async function boot() {
             });
             if (passResult?.success) {
               noteKick({ type: 'pass', byId: entity.id, byTeam: entity.team, toId: passResult.targetId ?? null, at: clock.elapsed });
+              if (passResult.targetId) {
+                incomingPass = { targetId: passResult.targetId, team: entity.team, expiresAt: clock.elapsed + 2.5 };
+              }
             }
           }
         }

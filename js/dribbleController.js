@@ -27,6 +27,7 @@ export class DribbleController {
     this._cfg = {
       radius: 0.35, // радиус мяча (main передаёт CONFIG.ball.radius)
       acquireRadius: 1.55,
+      acquireBlockTime: 0.4, // после своего паса/удара свой же подбор блокируется на это время
       loseRadius: 2.5,
       acquireMaxSpeed: 6.5,
       loseSpeed: 9.5,
@@ -38,12 +39,16 @@ export class DribbleController {
       touchStrength: 0.65,
       maxTouchDeltaV: 4.5,
       deviationTolerance: 0.8,
+      boardLimitX: 21,
+      boardLimitZ: 14,
+      boardCorrectionGain: 1.5,
       ...config,
     };
     this._onPossessionChange = callbacks.onPossessionChange ?? null;
 
     this._possessed = false;
     this._touchTimer = 0;
+    this._acquireBlockTimer = 0;
   }
 
   get hasPossession() {
@@ -54,11 +59,15 @@ export class DribbleController {
   release() {
     this._setPossession(false);
     this._touchTimer = 0;
+    // Иначе пасующий подбирает свой же пас в следующем кадре (мяч ещё в
+    // радиусе подбора), и передача превращается в ведение дальше.
+    this._acquireBlockTimer = this._cfg.acquireBlockTime;
   }
 
   reset() {
     this._setPossession(false);
     this._touchTimer = 0;
+    this._acquireBlockTimer = 0;
   }
 
   /**
@@ -78,6 +87,7 @@ export class DribbleController {
    */
   update(dt, player) {
     if (!(dt > 0) || !player) return;
+    if (this._acquireBlockTimer > 0) this._acquireBlockTimer -= dt;
 
     const ballPos = this._ball.getPosition();
     const dx = ballPos.x - player.position.x;
@@ -94,9 +104,18 @@ export class DribbleController {
         ? (ballVel.x * -dx + ballVel.z * -dz) / distance
         : 0;
       const comingToPlayer = ballSpeed > 0 && velTowardPlayer > ballSpeed * 0.55;
+      // Приём на встречном движении: мяч, летящий в игрока, который сам бежит
+      // к мячу, можно гасить на заметно большей скорости — порог растёт с
+      // суммарной скоростью сближения. Мяч мимо/от игрока это не смягчает.
+      const playerClosing = distance > 1e-6
+        ? ((player.velocity?.x ?? 0) * dx + (player.velocity?.z ?? 0) * dz) / distance
+        : 0;
+      const closingSpeed = velTowardPlayer + Math.max(0, playerClosing);
+      const speedLimit = cfg.acquireMaxSpeed + Math.max(0, closingSpeed) * 0.75;
       const canAcquire =
+        this._acquireBlockTimer <= 0 &&
         distance <= cfg.acquireRadius &&
-        (ballSpeed <= cfg.acquireMaxSpeed || comingToPlayer) &&
+        (ballSpeed <= speedLimit || comingToPlayer) &&
         ballPos.y < cfg.radius + 0.6;
       if (canAcquire) {
         this._setPossession(true);
@@ -151,8 +170,15 @@ export class DribbleController {
     const longitudinal = relX * aheadX + relZ * aheadZ;
     const lateralX = relX - aheadX * longitudinal;
     const lateralZ = relZ - aheadZ * longitudinal;
-    const desiredX = player.velocity.x + aheadX * pushSpeed + lateralX * cfg.correctionGain;
-    const desiredZ = player.velocity.z + aheadZ * pushSpeed + lateralZ * cfg.correctionGain;
+    let desiredX = player.velocity.x + aheadX * pushSpeed + lateralX * cfg.correctionGain;
+    let desiredZ = player.velocity.z + aheadZ * pushSpeed + lateralZ * cfg.correctionGain;
+
+    // У бортов касания разворачивают мяч в поле (апгрейд): без этого носитель,
+    // идущий вдоль стенки, бесконечно прижимает мяч к борту.
+    const overX = Math.max(0, Math.abs(ballPos.x) - (cfg.boardLimitX - 1.2));
+    const overZ = Math.max(0, Math.abs(ballPos.z) - (cfg.boardLimitZ - 1.2));
+    if (overX > 0) desiredX -= Math.sign(ballPos.x) * overX * cfg.boardCorrectionGain;
+    if (overZ > 0) desiredZ -= Math.sign(ballPos.z) * overZ * cfg.boardCorrectionGain;
 
     const ballVel = this._ball.getVelocity();
     let dvx = (desiredX - ballVel.x) * cfg.touchStrength;

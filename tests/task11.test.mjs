@@ -67,7 +67,8 @@ describe('TASK 11 — составы и расстановка (roster.js)', () 
     for (const p of roster) {
       assert.ok(Math.abs(p.start.x) < dims.halfLength, `${p.id} внутри длины`);
       assert.ok(Math.abs(p.start.z) < dims.halfWidth, `${p.id} внутри ширины`);
-      const distToBall = Math.hypot(p.start.x - CONFIG.ball.spawnX, p.start.z);
+      // Мяч разводки — в центре поля (как в main после resetKickoffPositions)
+      const distToBall = Math.hypot(p.start.x, p.start.z);
       assert.ok(distToBall > 1.2, `${p.id} не в точке мяча: ${distToBall.toFixed(2)} м`);
     }
     for (let i = 0; i < roster.length; i++) {
@@ -101,7 +102,7 @@ describe('TASK 11 — интеграция: 10 футболистов на по�
   before(async () => {
     const parent = new THREE.Group();
     physics = new BallPhysics(parent, CONFIG.ball, dims, {
-      spawn: { x: CONFIG.ball.spawnX, z: 0 },
+      spawn: { x: 0, z: 0 },
       postRadius: CONFIG.pitch.postRadius,
       boardOffset: CONFIG.stadium.boardOffset,
       boardWallHeight: CONFIG.stadium.boardHeight,
@@ -161,11 +162,11 @@ describe('TASK 11 — интеграция: 10 футболистов на по�
     }
 
     const ball = physics.getPosition();
-    assert.ok(Math.hypot(ball.x - CONFIG.ball.spawnX, ball.z) < 0.3,
+    assert.ok(Math.hypot(ball.x, ball.z) < 0.3,
       `мяч не сдвинулся с точки: (${ball.x.toFixed(2)}, ${ball.z.toFixed(2)})`);
     assert.ok(physics.getSpeed() < 0.5, `мяч покоится: ${physics.getSpeed().toFixed(2)} м/с`);
 
-    // Q: ближайший из домашних к мячу (1.6, 0) — форвард №9 на (1,-6)
+    // Q: ближайший из домашних (кроме управляемого героя) к мячу в центре — форвард №9 на (1,-6)
     const switched = switcher.switchToNearestToBall();
     assert.equal(switched.id, 'home-fw-9');
   });

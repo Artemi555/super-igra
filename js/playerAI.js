@@ -24,7 +24,7 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   arriveDistance: 0.35,
   sprintDistance: 6,
   ballShiftX: 0.18,
-  ballShiftMaxX: 3,
+  ballShiftMaxX: 4.5,
   ballShiftZ: 0.25,
   ballShiftMaxZ: 2.5,
   chaseRadius: 9,
@@ -52,6 +52,17 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   gkCloseRange: 12,
   gkBallZFactor: 0.55,
   gkMaxZ: 2.2,
+  // Апгрейд: реакция на прессинг, финты, джокеинг
+  reactionPressureRadius: 2.4,
+  reactionInterval: 0.35,
+  feintTriggerDistance: 2.4,
+  feintLateral: 1.5,
+  feintDuration: 0.35,
+  feintCooldown: 2.5,
+  feintChance: 0.5,
+  jockeyStandOff: 1.15,
+  jockeyEngageDistance: 3.5,
+  lungeDistance: 2.1,
   goalLineX: 20,
   halfLength: 20,
   halfWidth: 13,
@@ -278,8 +289,19 @@ export function computeMovementTarget(player, ball = null, teammates = [], cfg =
   if (ball.ownerId && player.id && ball.ownerId === player.id) {
     let z = clamp(ball.position.z * 0.6, -7, 7);
     const { opponent, distance } = nearestOpponent(ball.position, opponents);
-    if (opponent && distance < 5) {
-      z += (ball.position.z >= opponent.position.z ? 1.8 : -1.8);
+    // Уклонение — только от соперника ВПЕРЕДИ по курсу атаки: соперник за
+    // спиной/ сбоку не должен уводить носителя резко вбок (иначе он врезается
+    // в мяч корпусом и теряет его по диагонали).
+    const oppAhead = opponent
+      ? (opponent.position.x - ball.position.x) * attackSide > -1.0
+      : false;
+    if (opponent && oppAhead && distance < 5) {
+      z += (ball.position.z >= opponent.position.z ? 1.1 : -1.1);
+    }
+    // Финт (апгрейд): резкий уход в сторону от соперника на время финта —
+    // защитник по инерции идёт в старую сторону, носитель получает разрыв.
+    if (player.feint) {
+      z += player.feint.dir * (c.feintLateral ?? 1.5);
     }
     return {
       target: {
@@ -295,6 +317,26 @@ export function computeMovementTarget(player, ball = null, teammates = [], cfg =
     return {
       target: computeSupportTarget(player, ball.position, opponents, supportIndex, c),
       mode: 'support',
+    };
+  }
+
+  // Летящий пас мне (апгрейд): адресат идёт на перехват — точка встречи
+  // с учётом скорости мяча, а не ждёт мяч стоя.
+  if (!ball.ownerTeam && ball.incoming?.targetId && player.id
+    && ball.incoming.targetId === player.id
+    && ball.incoming.team === (player.team ?? 'home')) {
+    const dist = Math.hypot(ball.position.x - player.position.x, ball.position.z - player.position.z);
+    const ballSpeed = Math.hypot(ball.velocity?.x ?? 0, ball.velocity?.z ?? 0);
+    const t = clamp(dist / Math.max(ballSpeed, 2.5), 0, 1.1);
+    // Скидка 0.72: мяч тормозится трением, к точке встречи он подойдёт
+    // медленнее прямолинейного прогноза — без скидки адресат пролетает мимо.
+    const lead = t * 0.72;
+    return {
+      target: {
+        x: clamp(ball.position.x + (ball.velocity?.x ?? 0) * lead, -(c.halfLength - 0.5), c.halfLength - 0.5),
+        z: clamp(ball.position.z + (ball.velocity?.z ?? 0) * lead, -(c.halfWidth - 0.5), c.halfWidth - 0.5),
+      },
+      mode: 'receive',
     };
   }
 
@@ -322,8 +364,25 @@ export function computeMovementTarget(player, ball = null, teammates = [], cfg =
   // ── Защитный ИИ (TASK 14): мяч у соперника ──
   const opponentOwns = Boolean(ball.ownerTeam) && ball.ownerTeam !== (player.team ?? 'home');
   if (opponentOwns) {
-    // 1) Ближайший прессингует носителя с упреждением
+    // 1) Ближайший прессингует носителя (апгрейд — приёмы защиты):
+    //    далеко — бег на перехват; вплотную — джокеинг: держит дистанцию
+    //    с голевой стороны приставным шагом и не даёт обыграть себя на замахе;
+    //    совсем близко — резкий выпад в мяч, когда тот открыт после касания.
     if (selfRank === 0 && nearestDist <= c.pressRadius) {
+      const dCarrier = Math.hypot(player.position.x - ball.position.x, player.position.z - ball.position.z);
+      if (dCarrier <= c.jockeyEngageDistance) {
+        if (dCarrier <= c.lungeDistance) {
+          return { target: predictedBall, mode: 'press', forceSprint: true };
+        }
+        return {
+          target: {
+            x: clamp(ball.position.x - attackSide * c.jockeyStandOff + (ball.velocity?.x ?? 0) * 0.12, -(c.halfLength - 0.5), c.halfLength - 0.5),
+            z: clamp(ball.position.z + (ball.velocity?.z ?? 0) * 0.12, -(c.halfWidth - 0.5), c.halfWidth - 0.5),
+          },
+          mode: 'press',
+          speedScale: 0.45,
+        };
+      }
       return { target: predictedBall, mode: 'press' };
     }
     // 2) Второй — перекрывает направление к своим воротам (cover shadow)
@@ -383,6 +442,10 @@ export class PlayerAI {
     this._id = id;
     this._cfg = mergeCfg(config);
     this._decisionTimer = 0.3; // первое решение — вскоре после получения мяча
+    this._time = 0; // накопленное игровое время экземпляра (для финтов)
+    this._feintUntil = 0;
+    this._feintCooldownUntil = 0;
+    this._feintDir = 1;
   }
 
   /** Домашняя позиция (копия — менять через setHome). */
@@ -418,21 +481,26 @@ export class PlayerAI {
    *   target:{x:number,z:number}, mode:string, action:object|null}}
    */
   update(state, context = {}) {
+    const dt = context.dt ?? 1 / 60;
+    this._time += dt;
     const ball = context.ballPosition
       ? {
           position: context.ballPosition,
           velocity: context.ballVelocity ?? { x: 0, z: 0 },
           ownerTeam: context.ballOwnerTeam ?? null,
           ownerId: context.ballOwnerId ?? null,
+          incoming: context.incomingPass ?? null, // летящий пас: {targetId, team}
         }
       : null;
 
+    const feintActive = this._time < this._feintUntil;
     const descriptor = {
       id: this._id, role: this._role, team: this._team,
       home: this._home, position: state.position,
+      feint: feintActive ? { dir: this._feintDir } : null,
     };
 
-    const { target, mode } = computeMovementTarget(
+    const { target, mode, speedScale, forceSprint } = computeMovementTarget(
       descriptor,
       ball,
       context.teammates ?? [],
@@ -441,11 +509,16 @@ export class PlayerAI {
       context.supportIndex ?? 0,
     );
 
-    // Решения носителя — по таймеру, не каждый кадр (TASK 13)
+    // Решения носителя — по таймеру, не каждый кадр (TASK 13);
+    // под плотным прессингом таймер ускоряется (апгрейд): реакция ~0.35 с.
     let action = null;
-    const dt = context.dt ?? 1 / 60;
     if (mode === 'carry' && ball?.ownerId && this._id && ball.ownerId === this._id) {
-      this._decisionTimer -= dt;
+      const oppDist = nearestOpponentDistance(ball.position, context.opponents ?? []);
+      const underPressure = oppDist <= this._cfg.reactionPressureRadius;
+      const timerScale = underPressure
+        ? this._cfg.decisionInterval / Math.max(0.05, this._cfg.reactionInterval)
+        : 1;
+      this._decisionTimer -= dt * timerScale;
       if (this._decisionTimer <= 0) {
         const decision = decideCarrierAction(
           descriptor, ball, context.teammates ?? [], context.opponents ?? [], this._cfg,
@@ -455,14 +528,36 @@ export class PlayerAI {
           : this._cfg.decisionInterval;
         if (decision.action !== 'dribble') action = decision;
       }
+
+      // Финт (апгрейд): соперник близко впереди и сбоку — резкий уход в
+      // противоположную сторону; защитник по инерции идёт мимо.
+      if (!feintActive && this._time >= this._feintCooldownUntil) {
+        const { opponent, distance } = nearestOpponent(ball.position, context.opponents ?? []);
+        const attackSide = getAttackGoalSide(this._team);
+        const ahead = opponent
+          ? (opponent.position.x - ball.position.x) * attackSide > -0.5
+          : false;
+        if (opponent && ahead && distance <= this._cfg.feintTriggerDistance
+          && Math.random() < this._cfg.feintChance) {
+          this._feintDir = ball.position.z >= opponent.position.z ? 1 : -1;
+          this._feintUntil = this._time + this._cfg.feintDuration;
+          this._feintCooldownUntil = this._time + this._cfg.feintCooldown;
+        }
+      }
     } else {
       this._decisionTimer = Math.min(this._decisionTimer, 0.25);
     }
 
     const input = computeHomeInput(state, target, {
       ...this._cfg,
-      sprintDistance: (mode === 'chase' || mode === 'press') ? this._cfg.chaseSprintDistance : this._cfg.sprintDistance,
+      sprintDistance: (mode === 'chase' || mode === 'press' || mode === 'receive') ? this._cfg.chaseSprintDistance : this._cfg.sprintDistance,
     });
+    // Приёмы защиты (апгрейд): выпад — спринт в мяч; джокеинг — шаг вполсилы
+    if (forceSprint) input.sprint = true;
+    if (speedScale) {
+      input.move.x *= speedScale;
+      input.move.z *= speedScale;
+    }
     return { ...input, target, mode, action };
   }
 }

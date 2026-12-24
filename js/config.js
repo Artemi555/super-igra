@@ -94,6 +94,7 @@ export const CONFIG = Object.freeze({
   stadium: Object.freeze({
     boardHeight: 0.85,
     boardOffset: 2.2, // от линий поля до рекламных бордов
+    boardPhysicsHeight: 8, // апгрейд: невидимые физические стены выше бордов (мяч не улетает)
     boardSegmentLength: 8,
     standOffset: 5.4, // трибуны за бордами
     floodlightHeight: 9,
@@ -129,10 +130,10 @@ export const CONFIG = Object.freeze({
 
   // Пас (TASK 08): скорость передачи от дистанции, пас в пространство, кулдаун.
   pass: Object.freeze({
-    baseSpeed: 7.5,
-    speedPerMeter: 0.32,
-    minSpeed: 7,
-    maxSpeed: 15,
+    baseSpeed: 9,
+    speedPerMeter: 0.35,
+    minSpeed: 8,
+    maxSpeed: 16,
     spaceDistance: 7,
     cooldown: 0.5,
     maxAimAngle: 1.3,
@@ -164,7 +165,7 @@ export const CONFIG = Object.freeze({
     arriveDistance: 0.35,
     sprintDistance: 6,
     ballShiftX: 0.18,
-    ballShiftMaxX: 3,
+    ballShiftMaxX: 4.5, // апгрейд: блок выше следует за мячом — команда меньше прижата
     ballShiftZ: 0.25,
     ballShiftMaxZ: 2.5,
     chaseRadius: 9,
@@ -176,8 +177,8 @@ export const CONFIG = Object.freeze({
     decisionInterval: 1.2,
     pressureRadius: 3.5,
     passMinAdvance: 1.5,
-    passLaneClearance: 1.2,
-    passOpenness: 2.2,
+    passLaneClearance: 1.6,
+    passOpenness: 2.8,
     attackFrontDepth: 4,
     supportAdvance: Object.freeze({ def: 1, mid: 4, fwd: 7 }),
     supportLateral: Object.freeze([-4.5, 4.5, -2.5, 2.5]),
@@ -192,6 +193,17 @@ export const CONFIG = Object.freeze({
     gkCloseRange: 12,
     gkBallZFactor: 0.55,
     gkMaxZ: 2.2,
+    // Апгрейд: реакция носителя на прессинг, финты, джокеинг защитника
+    reactionPressureRadius: 2.4, // ближе соперник — скорее решение пас/удар
+    reactionInterval: 0.35, // эффективный интервал решений под давлением (с)
+    feintTriggerDistance: 2.4, // соперник ближе — возможен финт носителя
+    feintLateral: 1.5, // боковое смещение цели на финте (м)
+    feintDuration: 0.35, // с
+    feintCooldown: 2.5, // с между финтами
+    feintChance: 0.5, // шанс финта при срабатывании проверки
+    jockeyStandOff: 1.15, // дистанция джокеинга от носителя к своим воротам (м)
+    jockeyEngageDistance: 3.5, // ближе — джокеинг вместо бега в мяч
+    lungeDistance: 2.1, // ближе — резкий выпад в мяч (отбор)
   }),
 
   // Вратарь (TASK 15): позиционирование, реакция на удар, бросок и ловля.
@@ -213,6 +225,9 @@ export const CONFIG = Object.freeze({
     catchRadius: 1.35,
     catchMaxSpeed: 12.5,
     catchCooldown: 1.2,
+    distributeHoldTime: 0.6, // после ловли вратарь держит мяч так долго, затем вынос
+    distributePower: 17, // вынос вперёд: Δv, м/с
+    distributeLift: 3, // вертикальная составляющая выноса
     reactSprintDistance: 1.2,
     positionSprintDistance: 3.5,
   }),
@@ -232,6 +247,10 @@ export const CONFIG = Object.freeze({
     touchStrength: 0.65,
     maxTouchDeltaV: 4.5,
     deviationTolerance: 0.8,
+    // Апгрейд: у бортов касания разворачивают мяч в поле (не прижимает к борту)
+    boardLimitX: 21, // |x| мяча, дальше начинается «прибортовая» зона
+    boardLimitZ: 14,
+    boardCorrectionGain: 1.5,
   }),
 
   // Мяч (TASK 06, Rapier): радиус/плотность дают массу ~0,22 кг,
@@ -244,7 +263,7 @@ export const CONFIG = Object.freeze({
     friction: 0.9,
     linearDamping: 0.12,
     angularDamping: 0.35,
-    rollingFriction: 0.45, // доп. сопротивление качению по траве (1/с)
+    rollingFriction: 0.55, // доп. сопротивление качению по траве (1/с); апгрейд: мяч меньше укатывается к бортам
     spawnX: 1.6,
   }),
 

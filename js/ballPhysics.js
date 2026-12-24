@@ -86,6 +86,7 @@ export class BallPhysics {
       postRadius: pitchDimensions?.goal?.postRadius ?? 0.09,
       boardOffset: 2.2,
       boardWallHeight: 0.9,
+      boardPhysicsHeight: 8, // апгрейд: физические стены выше визуальных бордов
       ...options,
     };
 
@@ -153,32 +154,43 @@ export class BallPhysics {
     const halfW = dims.halfWidth;
     const boardX = halfL + this._options.boardOffset;
     const boardZ = halfW + this._options.boardOffset;
-    const wallH = this._options.boardWallHeight;
+    // Физические стены выше визуальных бордов (апгрейд): мяч после лобов и
+    // ударов над перекладиной остаётся внутри и отскакивает обратно в игру,
+    // а не улетает за стадион с телепортом на спаун.
+    const physH = this._options.boardPhysicsHeight ?? 8;
+    const boardOptions = { friction: 0.7, restitution: 0.55 };
 
     // Земля: верх на y=0, с запасом под вылеты мяча за борды
     this._cuboid({ x: 45, y: 0.5, z: 35 }, { x: 0, y: -0.5, z: 0 },
       { friction: 1.05, restitution: 0.5 });
 
-    // Борды длинных сторон
+    // Борды длинных сторон (физически — на всю высоту physH)
     for (const side of [1, -1]) {
       this._cuboid(
-        { x: boardX + 0.15, y: wallH / 2, z: 0.15 },
-        { x: 0, y: wallH / 2, z: side * boardZ },
-        { friction: 0.7, restitution: 0.55 },
+        { x: boardX + 0.15, y: physH / 2, z: 0.15 },
+        { x: 0, y: physH / 2, z: side * boardZ },
+        boardOptions,
       );
     }
 
-    // Торцы: сегменты от ворот (проём ±goalWidth/2) до углов
+    // Торцы: сегменты от ворот (проём ±goalWidth/2) до углов + пробка за воротами
     const goalHalfW = dims.goal.width / 2;
     const segmentLength = boardZ - goalHalfW;
     for (const sx of [1, -1]) {
       for (const sz of [1, -1]) {
         this._cuboid(
-          { x: 0.15, y: wallH / 2, z: segmentLength / 2 },
-          { x: sx * boardX, y: wallH / 2, z: sz * (goalHalfW + segmentLength / 2) },
-          { friction: 0.7, restitution: 0.55 },
+          { x: 0.15, y: physH / 2, z: segmentLength / 2 },
+          { x: sx * boardX, y: physH / 2, z: sz * (goalHalfW + segmentLength / 2) },
+          boardOptions,
         );
       }
+      // Пробка за створами: мяч над перекладиной упирается в торцевую стену
+      // и падает обратно (в сетку или в игру), а не улетает за стадион.
+      this._cuboid(
+        { x: 0.15, y: physH / 2, z: goalHalfW },
+        { x: sx * boardX, y: physH / 2, z: 0 },
+        boardOptions,
+      );
     }
 
     this._createGoalColliders(1);
@@ -207,21 +219,24 @@ export class BallPhysics {
     this._cylinder(goal.width / 2, r,
       { x: lineX, y: goal.height, z: 0 }, crossbarQuat, postOptions);
 
-    // Сетка: задняя стенка, бока и крыша — тонкие блоки с большим трением,
-    // мяч гасится в сетке, а не отскакивает от неё.
-    this._cuboid({ x: 0.06, y: goal.height / 2, z: halfW },
-      { x: lineX + side * goal.depth, y: goal.height / 2, z: 0 }, netOptions);
+    // Сетка: задняя стенка и бока во всю физическую высоту забора (апгрейд) —
+    // мяч, перелетевший перекладину, падает внутрь сетки и остаётся в игре.
+    // Крыши нет намеренно: на плоской крыше мяч мог бы зависнуть.
+    const netH = this._options.boardPhysicsHeight ?? 8;
+    this._cuboid({ x: 0.06, y: netH / 2, z: halfW },
+      { x: lineX + side * goal.depth, y: netH / 2, z: 0 }, netOptions);
     for (const sz of [1, -1]) {
-      this._cuboid({ x: goal.depth / 2, y: goal.height / 2, z: 0.06 },
-        { x: lineX + side * goal.depth / 2, y: goal.height / 2, z: sz * halfW }, netOptions);
+      this._cuboid({ x: goal.depth / 2, y: netH / 2, z: 0.06 },
+        { x: lineX + side * goal.depth / 2, y: netH / 2, z: sz * halfW }, netOptions);
     }
-    this._cuboid({ x: goal.depth / 2, y: 0.06, z: halfW },
-      { x: lineX + side * goal.depth / 2, y: goal.height, z: 0 }, netOptions);
   }
 
   _createPlayerBody() {
+    // Тело создаётся ПОД землёй: ещё не расставленные капсулы (позиция по
+    // умолчанию (0,0)) не должны касаться мяча на спауне в центре — иначе
+    // Rapier взрывает мяч из глубокого перекрытия на первом шаге.
     const body = this._world.createRigidBody(
-      this._rapier.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0),
+      this._rapier.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -5, 0),
     );
     const collider = this._rapier.ColliderDesc.capsule(0.52, 0.34)
       .setTranslation(0, 0.88, 0)
@@ -291,6 +306,7 @@ export class BallPhysics {
     this._applyRollingResistance(dt);
     this._applyNetCatch(dt);
     this._syncMesh();
+    this._checkDeadBall(dt);
     this._checkEscaped();
   }
 
@@ -318,7 +334,7 @@ export class BallPhysics {
     const inGoal = along > this._dims.halfLength
       && along < this._dims.halfLength + goal.depth
       && Math.abs(pos.z) < goal.width / 2
-      && pos.y < goal.height;
+      && pos.y < goal.height + 2; // мяч над перекладиной падает в сетку — тоже гасим
     if (!inGoal) return;
     const factor = Math.exp(-7 * dt);
     const vel = this._ballBody.linvel();
@@ -333,6 +349,33 @@ export class BallPhysics {
     const q = this._ballBody.rotation();
     this.mesh.position.set(t.x, t.y, t.z);
     this.mesh.quaternion.set(q.x, q.y, q.z, q.w);
+  }
+
+  // Мёртвый мяч за линией ворот вне сетки (апгрейд): если мяч замер там, куда
+  // игроки не достают (полоса за воротами), через 2,5 с кладём его в ближайший
+  // угол поля — как розыгрыш углового, без телепорта в центр.
+  _checkDeadBall(dt) {
+    const pos = this._ballBody.translation();
+    const goal = this._dims.goal;
+    const inNetBox = Math.abs(pos.x) > this._dims.halfLength
+      && Math.abs(pos.x) < this._dims.halfLength + goal.depth + 0.3
+      && Math.abs(pos.z) < goal.width / 2 + 0.3;
+    const behindLine = Math.abs(pos.x) > this._dims.halfLength + 0.35 && !inNetBox;
+    if (behindLine && this.getSpeed() < 0.6 && pos.y < 1) {
+      this._deadBallTimer = (this._deadBallTimer ?? 0) + dt;
+      if (this._deadBallTimer > 2.5) {
+        this._deadBallTimer = 0;
+        const sx = Math.sign(pos.x) || 1;
+        const sz = Math.sign(pos.z) || 1;
+        this.reset({
+          x: sx * (this._dims.halfLength - 1.6),
+          y: this._cfg.radius,
+          z: sz * (this._dims.halfWidth - 1.6),
+        });
+      }
+    } else {
+      this._deadBallTimer = 0;
+    }
   }
 
   // Предохранитель до TASK 16 (состояния матча/возобновление): если мяч как-то
@@ -420,6 +463,7 @@ export class BallPhysics {
     this._ballBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this._ballBody.wakeUp();
     this._accumulator = 0;
+    this._deadBallTimer = 0;
     this._syncMesh();
   }
 
