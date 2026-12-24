@@ -258,6 +258,33 @@ describe('Борды визуально: грани на линях, ряды с
   });
 });
 
+describe('Физика мяча v2: сопротивление, качение, закрутка', () => {
+  it('мяч с 12 м/с останавливается сам по сопротивлению воздуха и качению, не укатываясь через полполя', () => {
+    physics.reset({ x: -16, y: CONFIG.ball.radius, z: 8 });
+    physics.setVelocity({ x: 12, y: 0, z: 0 });
+    simulate(6);
+    const pos = physics.getPosition();
+    assert.ok(physics.getSpeed() < 0.12, `мяч остановился: ${physics.getSpeed().toFixed(2)} м/с`);
+    assert.ok(pos.x > -16 && pos.x < 16,
+      `мяч остановился в поле, а не у борда: x=${pos.x.toFixed(2)}`);
+  });
+
+  it('закрученный мяч загибается по Магнусу относительно прямого', () => {
+    const fly = (curl) => {
+      physics.reset({ x: 0, y: 2.5, z: 0 });
+      physics.setVelocity({ x: 14, y: 3, z: 0 });
+      if (curl) physics.applySpin({ y: curl });
+      simulate(0.8);
+      return physics.getPosition();
+    };
+    const straight = fly(0);
+    const curled = fly(8);
+    const deviation = Math.abs(curled.z - straight.z);
+    assert.ok(deviation > 0.35,
+      `Магнус отклонил мяч на ${deviation.toFixed(2)} м (straight z=${straight.z.toFixed(2)}, curled z=${curled.z.toFixed(2)})`);
+  });
+});
+
 describe('TASK 06 — взаимодействие с игроком', () => {
   it('бегущий игрок корпусом толкает мяч вперёд без глубокого проникновения', () => {
     physics.reset({ x: 2, y: CONFIG.ball.radius, z: 0 });

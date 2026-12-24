@@ -167,10 +167,16 @@ export class PassController {
     // скорость. Пас должен уходить точно с заданной скоростью по направлению.
     const curVel = this._ball.getVelocity?.() ?? { x: 0, y: 0, z: 0 };
     this._ball.setVelocity?.({ x: 0, y: curVel.y ?? 0, z: 0 });
+    // Закрутка от бокового прицела относительно взгляда: мяч загибается
+    // в сторону паса по эффекту Магнуса (физика v2)
+    const facing = player.facing ?? 0;
+    const lateral = aimDir.x * -Math.cos(facing) + aimDir.z * Math.sin(facing);
+    const curl = -lateral * (cfg.curlMax ?? 0);
     this._ball.kick({
       direction: { x: dx / distance, z: dz / distance },
       power: passSpeed,
       lift: distance > 13 ? 1.1 : 0,
+      curl,
     });
     this._cooldown = cfg.cooldown;
 

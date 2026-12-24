@@ -156,6 +156,66 @@ describe('TASK 04 — Stop и Turn', () => {
   });
 });
 
+describe('Анимации финтов (апгрейд-4): feint / rainbow / roulette', () => {
+  it('финт: корпус кренится в сторону ухода и возвращается, состояние завершается локомоцией', () => {
+    const joints = fakeJoints();
+    const animator = new AnimationController(joints);
+    animator.setSpeed(3);
+    animator.feint(1);
+    assert.equal(animator.state, 'feint');
+    step(animator, 0.18);
+    assert.ok(joints.root.rotation.z > 0.12,
+      `корень наклонился в сторону финта: z=${joints.root.rotation.z.toFixed(2)}`);
+    step(animator, 0.5);
+    assert.equal(animator.state, 'run', 'после финта — снова бег');
+    assert.ok(Math.abs(joints.root.rotation.z) < 0.02, 'наклон корня снят');
+  });
+
+  it('ложный удар: сначала нога уходит в замах', () => {
+    const joints = fakeJoints();
+    const animator = new AnimationController(joints);
+    animator.setSpeed(2);
+    animator.feint(-1, true);
+    step(animator, 0.06);
+    assert.ok(joints.hipR.rotation.x > 0.3,
+      `нога в замахе ложного удара: hipR.x=${joints.hipR.rotation.x.toFixed(2)}`);
+  });
+
+  it('радуга: подскок корпуса и флик ноги вверх', () => {
+    const joints = fakeJoints();
+    const animator = new AnimationController(joints);
+    const baseY = joints.hips.position.y;
+    animator.setSpeed(2);
+    animator.rainbow();
+    assert.equal(animator.state, 'rainbow');
+    step(animator, 0.2);
+    assert.ok(joints.hips.position.y > baseY + 0.03,
+      `подскок на радуге: hipsY=${joints.hips.position.y.toFixed(3)} vs базы ${baseY}`);
+    assert.ok(joints.hipR.rotation.x < -0.25,
+      `нога фликует мяч вверх: hipR.x=${joints.hipR.rotation.x.toFixed(2)}`);
+    step(animator, 0.5);
+    assert.equal(animator.state, 'run', 'после радуги — снова бег');
+    assert.ok(Math.abs(joints.root.rotation.x) < 0.02, 'отклонение корпуса снято');
+  });
+
+  it('рулетка: корень разворачивается на пол-оборота к середине и возвращается в исходную ориентацию', () => {
+    const joints = fakeJoints();
+    joints.root.rotation.y = 0.7;
+    const animator = new AnimationController(joints);
+    animator.setSpeed(4);
+    animator.roulette(1);
+    assert.equal(animator.state, 'roulette');
+    step(animator, 0.3); // половина манёвра (duration 0.6)
+    const midYaw = joints.root.rotation.y;
+    assert.ok(Math.abs(midYaw - (0.7 + Math.PI)) < 0.7,
+      `в середине рулетки разворот ~180°: yaw=${midYaw.toFixed(2)}`);
+    step(animator, 0.45);
+    assert.equal(animator.state, 'run', 'после рулетки — снова бег');
+    assert.ok(Math.abs(joints.root.rotation.y - 0.7) < 0.02,
+      `ориентация корня возвращена: yaw=${joints.root.rotation.y.toFixed(2)}`);
+  });
+});
+
 describe('TASK 04/05 — скорость: Stop при плавном замедлении', () => {
   it('постепенное снижение скорости через setSpeed проходит через Stop, затем Idle', () => {
     const joints = fakeJoints();

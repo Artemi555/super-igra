@@ -174,4 +174,16 @@ describe('апгрейд-4 — проводка кнопки C и рук вра�
       'фронты кнопок G/R/T обрабатываются в main');
     assert.ok(!src.includes('aheadDot < -0.3'), 'комбинации «назад+F» больше нет — финты просто на кнопках');
   });
+
+  it('анимации финтов: состояния в AnimationController и триггеры в main', () => {
+    const anim = read('../js/animationController.js');
+    for (const state of ['feint', 'rainbow', 'roulette']) {
+      assert.ok(anim.includes(state), `состояние анимации ${state} есть`);
+    }
+    assert.ok(anim.includes('sampleFeint') && anim.includes('sampleRainbow') && anim.includes('sampleRoulette'),
+      'позные сэмплеры финтов есть');
+    const src = read('../js/main.js');
+    assert.ok(src.includes('animator.feint') && src.includes('animator.rainbow') && src.includes('animator.roulette'),
+      'main запускает анимации финтов');
+  });
 });

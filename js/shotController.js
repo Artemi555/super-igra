@@ -187,6 +187,7 @@ export class ShotController {
       y: pending.desiredVelocity.y - current.y,
       z: pending.desiredVelocity.z - current.z,
     });
+    if (pending.curl) this._ball.applySpin?.({ y: pending.curl });
     this._cooldown = this._cfg.cooldown;
     this._onShot?.(pending.result);
   }
@@ -289,8 +290,14 @@ export class ShotController {
 
     // Владение отпускаем в момент замаха: мяч свободен, ведение на паузе,
     // а в момент контакта скорость выставляется точно по баллистике.
+    // Закрутка от бокового прицела (W/S в угол): мяч загибается по Магнусу.
     this._dribble.release();
-    this._pending = { timer: cfg.strikeDelay, desiredVelocity: velocity, result };
+    this._pending = {
+      timer: cfg.strikeDelay,
+      desiredVelocity: velocity,
+      result,
+      curl: -lateralComponent * (cfg.curlMax ?? 0),
+    };
     this._onShotStart?.(result);
     if (cfg.strikeDelay <= 0) this._executePending();
 

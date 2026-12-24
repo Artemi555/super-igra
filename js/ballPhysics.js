@@ -314,24 +314,69 @@ export class BallPhysics {
     if (steps >= 8) this._accumulator = 0; // защита от спиральной перегрузки при лагах
 
     this._applyRollingResistance(dt);
+    this._applyAirDragMagnus(dt);
     this._applyNetCatch(dt);
     this._syncMesh();
     this._checkDeadBall(dt);
     this._checkEscaped();
   }
 
-  // Сопротивление качению: мяч на траве должен останавливаться за разумную
-  // дистанцию, а не катиться через полполя. Только у земли и только горизонтально.
+  // Качение по траве (физика v2): постоянное замедление μ (м/с²), а не
+  // экспоненциальное скольжение — мяч честно останавливается на дистанции
+  // v²/(2μ) и не катится через полполя. Только у земли, только горизонталь.
   _applyRollingResistance(dt) {
     const cfg = this._cfg;
-    if (!(cfg.rollingFriction > 0)) return;
+    const decel = cfg.rollingDecel ?? 0;
+    if (!(decel > 0)) return;
     const pos = this._ballBody.translation();
-    if (pos.y > cfg.radius + 0.03) return;
+    if (pos.y > cfg.radius + 0.04) return;
     const vel = this._ballBody.linvel();
-    const factor = Math.exp(-cfg.rollingFriction * dt);
-    this._ballBody.setLinvel({ x: vel.x * factor, y: vel.y, z: vel.z * factor }, true);
+    const speedH = Math.hypot(vel.x, vel.z);
     const ang = this._ballBody.angvel();
-    this._ballBody.setAngvel({ x: ang.x * factor, y: ang.y * factor, z: ang.z * factor }, true);
+    if (speedH > 1e-6) {
+      const newSpeed = Math.max(0, speedH - decel * dt);
+      const scale = newSpeed / speedH;
+      this._ballBody.setLinvel({ x: vel.x * scale, y: vel.y, z: vel.z * scale }, true);
+      // Угловую скорость качения гасим тем же масштабом, что и линейную:
+      // иначе мяч остаётся в проскальзывании и трение земли съедает скорость
+      // в разы сильнее замедления качения (замер: 12 м/с² вместо 2.4)
+      const spinScale = Math.max(scale, Math.exp(-2 * dt));
+      this._ballBody.setAngvel({
+        x: ang.x * spinScale,
+        y: ang.y * Math.exp(-2 * dt),
+        z: ang.z * spinScale,
+      }, true);
+    } else {
+      const f = Math.exp(-4 * dt);
+      this._ballBody.setAngvel({ x: ang.x * f, y: ang.y * f, z: ang.z * f }, true);
+    }
+  }
+
+  // Воздух и закрутка (физика v2): квадратичное сопротивление a = -k·|v|·v
+  // (дальние удары/пасы «умирают» естественно) и эффект Магнуса от угловой
+  // скорости вокруг вертикали: a = magnus · (ω × v) — мяч с curl загибается.
+  _applyAirDragMagnus(dt) {
+    const cfg = this._cfg;
+    const k = cfg.airDrag ?? 0;
+    const magnus = cfg.magnus ?? 0;
+    if (!(k > 0) && !(magnus > 0)) return;
+    const vel = this._ballBody.linvel();
+    const speed = Math.hypot(vel.x, vel.y, vel.z);
+    if (speed < 1e-6) return;
+    let { x, y, z } = vel;
+    if (k > 0) {
+      const f = Math.max(0, 1 - k * speed * dt);
+      x *= f; y *= f; z *= f;
+    }
+    if (magnus > 0) {
+      const ang = this._ballBody.angvel();
+      // (ω × v) для ω=(wx,wy,wz): боковое ускорение в горизонтальной плоскости
+      const ax = magnus * (ang.y * vel.z - ang.z * vel.y);
+      const az = magnus * (ang.x * vel.y - ang.y * vel.x);
+      x += ax * dt;
+      z += az * dt;
+    }
+    this._ballBody.setLinvel({ x, y, z }, true);
   }
 
   // Сетка ловит мяч: внутри объёма ворот сильно гасим скорость, чтобы
@@ -452,16 +497,32 @@ export class BallPhysics {
   }
 
   /**
-   * Удар/пас: направление по XZ + желаемое Δv (power, м/с) и подъём (lift, м/с).
+   * Добавить мячу угловую скорость (закрутку): curl — вращение вокруг Y, рад/с.
+   * Вместе с эффектом Магнуса мяч загибается в полёте.
+   */
+  applySpin(spin) {
+    if (!this._ballBody) return;
+    const ang = this._ballBody.angvel();
+    this._ballBody.setAngvel({
+      x: ang.x + (spin.x ?? 0),
+      y: ang.y + (spin.y ?? 0),
+      z: ang.z + (spin.z ?? 0),
+    }, true);
+  }
+
+  /**
+   * Удар/пас: направление по XZ + желаемое Δv (power, м/с), подъём (lift, м/с)
+   * и закрутка curl (рад/с вокруг Y — кривизна полёта по Магнусу).
    * Импульс считается через массу тела Rapier.
    */
-  kick({ direction = { x: 1, z: 0 }, power = 10, lift = 0 } = {}) {
+  kick({ direction = { x: 1, z: 0 }, power = 10, lift = 0, curl = 0 } = {}) {
     if (!this._ballBody) return;
     const len = Math.hypot(direction.x, direction.z);
     const dx = len > 1e-6 ? direction.x / len : 1;
     const dz = len > 1e-6 ? direction.z / len : 0;
     const mass = this._ballBody.mass();
     this.applyImpulse({ x: dx * power * mass, y: lift * mass, z: dz * power * mass });
+    if (curl) this.applySpin({ y: curl });
   }
 
   setVelocity(velocity) {

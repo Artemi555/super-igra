@@ -577,6 +577,8 @@ async function boot() {
               const len = Math.hypot(mx, mz) || 1;
               feintMove = { x: mx / len, z: mz / len };
               feintFrames = 18;
+              // Анимация финта: F — обычный уход в сторону, G — с замахом ноги
+              active.animator.feint(side, fakeShotPressed);
             }
           }
           if (feintFrames > 0) {
@@ -632,12 +634,8 @@ async function boot() {
         }
         const moved = entity.movement.update(dt, move, sprint);
 
-        // Рулетка (апгрейд-4): визуальный разворот корпуса на 360° за манёвр
-        if (entity.spinTimer > 0) {
-          entity.spinTimer -= dt;
-          entity.movement.state.facing += dt * (Math.PI * 2 / 0.55) * (entity.spinDir || 1);
-          moved.facing = entity.movement.state.facing;
-        }
+        // Рулетка (апгрейд-4): разворот на 360° рисует аниматор (entity.animator.roulette),
+        // facing не крутим — мяч остаётся перед игроком, тело разворачивается вокруг него
         if (entity.rouletteTimer > 0) entity.rouletteTimer -= dt;
 
         // ИИ-вратарь всегда смотрит на мяч (а не по движению стрейфа) — TASK 15
@@ -701,8 +699,12 @@ async function boot() {
         }
       }
 
-      active.shot.update(dt);
-      active.pass.update(dt);
+      // Удар/пас обновляем у ВСЕХ: раньше только у активного — из-за этого
+      // замахи ИИ никогда не доходили до контакта (мяч просто отпускался)
+      for (const entity of entities) {
+        entity.shot.update(dt);
+        entity.pass.update(dt);
+      }
 
       // Отбор/подкат (апгрейд-3): исполнение исхода TackleController для пары
       // «отбирающий — носитель». Владение/мяч/таймеры — здесь, вероятности — в контроллере.
@@ -741,6 +743,7 @@ async function boot() {
         const dl = Math.hypot(dx, dz) || 1;
         entity.dashDir = { x: dx / dl, z: dz / dl };
         entity.dashTimer = 0.45;
+        entity.animator.rainbow(); // анимация флика через соперника (апгрейд-4)
         return true;
       }
 
@@ -755,8 +758,8 @@ async function boot() {
           const d = Math.hypot(other.position.x - ballPos.x, other.position.z - ballPos.z);
           if (d < nd) { nd = d; opp = other; }
         }
-        entity.spinTimer = 0.55;
         entity.spinDir = opp && (opp.position.z - ballPos.z) * Math.cos(entity.lastMoved.facing) >= 0 ? 1 : -1;
+        entity.animator.roulette(entity.spinDir); // разворот корпуса на 360° — аниматор
         entity.rouletteTimer = 0.7;
         const f = entity.lastMoved.facing;
         const ahead = { x: Math.sin(f), z: Math.cos(f) };
@@ -797,6 +800,11 @@ async function boot() {
         const dl = Math.hypot(dx, dz) || 1;
         entity.dashDir = { x: dx / dl, z: dz / dl };
         entity.dashTimer = 0.34;
+        // Ложный удар: сначала нога в замахе, затем корпус уходит в сторону рывка
+        const rightX = -Math.cos(f);
+        const rightZ = Math.sin(f);
+        const feintSide = (dx / dl) * rightX + (dz / dl) * rightZ >= 0 ? 1 : -1;
+        entity.animator.feint(feintSide, true);
         return true;
       }
 
