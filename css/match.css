@@ -151,6 +151,31 @@
   margin: 14px 0 0;
 }
 
+/* Группы подсказок на экране паузы (плашки .kbd — из ui.css) */
+.match-pause__keys {
+  margin-top: 14px;
+  font-size: 12px;
+  line-height: 1.9;
+  color: #b9b2d9;
+  text-align: left;
+}
+
+.match-pause__keys p {
+  margin: 0;
+}
+
+.match-pause__keys b {
+  display: inline-block;
+  min-width: 92px;
+  margin-right: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #ff2e88;
+  vertical-align: middle;
+}
+
 .match-title__sub {
   font-size: 14px;
   font-weight: 700;

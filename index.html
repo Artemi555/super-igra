@@ -78,7 +78,13 @@
     <h2 class="match-final__title" id="title-heading">FOOTBALL SZN</h2>
     <p class="match-title__sub">Матч 5×5: розовые против фиолетовых</p>
     <button class="btn match-final__btn" id="btn-play" type="button">Начать матч</button>
-    <p class="match-pause__hint">WASD — движение · Shift — ускорение · E — пас/отбор · C — попросить пас · Space — удар/подкат · F — финт · G — ложный удар · R — радуга · T — рулетка · Q — игрок · P/Esc — пауза</p>
+    <div class="match-pause__keys">
+      <p><b>Движение</b><span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> — движение · <span class="kbd">Shift</span> — ускорение</p>
+      <p><b>С мячом</b><span class="kbd">E</span>/<span class="kbd">C</span> — пас · <span class="kbd">Space</span> — удар (<span class="kbd">W</span>/<span class="kbd">S</span> — в угол)</p>
+      <p><b>Без мяча</b><span class="kbd">C</span> — попросить пас · <span class="kbd">E</span> — отбор стоя · <span class="kbd">Space</span> — подкат</p>
+      <p><b>Финты</b><span class="kbd">F</span> — финт · <span class="kbd">G</span> — ложный удар · <span class="kbd">R</span> — радуга · <span class="kbd">T</span> — рулетка</p>
+      <p><b>Матч</b><span class="kbd">Q</span> — сменить игрока · <span class="kbd">P</span>/<span class="kbd">Esc</span> — пауза</p>
+    </div>
   </div>
 
   <!-- Статистика движка -->
@@ -138,11 +144,22 @@
       <span class="key-chip" data-key="KeyD">D</span>
       <span class="key-chip key-chip--wide" data-key="ShiftLeft">Shift</span>
       <span class="key-chip" data-key="KeyE">E</span>
-      <span class="key-chip" data-key="KeyQ">Q</span>
+      <span class="key-chip" data-key="KeyC">C</span>
       <span class="key-chip key-chip--wide" data-key="Space">Space</span>
+      <span class="key-chip" data-key="KeyF">F</span>
+      <span class="key-chip" data-key="KeyG">G</span>
+      <span class="key-chip" data-key="KeyR">R</span>
+      <span class="key-chip" data-key="KeyT">T</span>
+      <span class="key-chip" data-key="KeyQ">Q</span>
+      <span class="key-chip" data-key="KeyP">P</span>
     </div>
     <p class="possession"><span class="dot dot--off" id="possession-dot"></span><span id="possession-text">Мяч свободен</span></p>
-    <p>WASD — движение · Shift — ускорение · E — пас (без мяча — отбор стоя) · C — пас с мячом или попросить пас у партнёра · Space — удар (W/S — в угол; без мяча — подкат) · F — финт · G — ложный удар · R — радуга · T — рулетка (все финты — с мячом, каждая на своей кнопке) · Q — сменить игрока · P/Esc — пауза. Отпусти клавиши — игрок остановится.<br>Вратарь ловит мяч в руки и разбрасывает рукой. Кнопки мяча — в панели «Движок» (тест физики / мяч перед игроком).</p>
+    <p class="hint-group"><span class="hint-group__title">Движение</span><span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> — движение · <span class="kbd">Shift</span> — ускорение</p>
+    <p class="hint-group"><span class="hint-group__title">С мячом</span><span class="kbd">E</span>/<span class="kbd">C</span> — пас · <span class="kbd">Space</span> — удар (<span class="kbd">W</span>/<span class="kbd">S</span> — в угол)</p>
+    <p class="hint-group"><span class="hint-group__title">Без мяча</span><span class="kbd">C</span> — попросить пас · <span class="kbd">E</span> — отбор стоя · <span class="kbd">Space</span> — подкат</p>
+    <p class="hint-group"><span class="hint-group__title">Финты</span><span class="kbd">F</span> — финт · <span class="kbd">G</span> — ложный удар · <span class="kbd">R</span> — радуга · <span class="kbd">T</span> — рулетка</p>
+    <p class="hint-group"><span class="hint-group__title">Матч</span><span class="kbd">Q</span> — сменить игрока · <span class="kbd">P</span>/<span class="kbd">Esc</span> — пауза</p>
+    <p class="hint-group hint-group--note">Вратарь ловит мяч в руки и разбрасывает рукой партнёрам.</p>
   </footer>
 
   <noscript>

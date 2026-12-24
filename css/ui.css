@@ -209,10 +209,53 @@
   color: #b9b2d9;
 }
 
+/* Группы подсказок управления: заголовок + плашки клавиш */
+.hint-group {
+  margin: 5px 0 0;
+  line-height: 1.75;
+}
+
+.hint-group__title {
+  display: inline-block;
+  min-width: 76px;
+  margin-right: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #ff2e88;
+  vertical-align: middle;
+}
+
+.hint-group--note {
+  font-size: 11px;
+  color: #9a93bd;
+}
+
+/* Плашка клавиши в тексте подсказок (подвал и экран паузы) */
+.kbd {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 0 1px;
+  border: 1.5px solid rgba(185, 178, 217, 0.55);
+  border-radius: 6px;
+  background: rgba(10, 8, 22, 0.82);
+  color: #d9d4f2;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.55;
+  white-space: nowrap;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+}
+
 .key-chips {
   display: flex;
+  flex-wrap: wrap;
   gap: 7px;
   justify-content: flex-end;
+  max-width: 440px;
+  margin-left: auto;
 }
 
 .key-chip {
