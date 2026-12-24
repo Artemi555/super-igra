@@ -19,6 +19,7 @@ globalThis.document = {
 };
 
 const { BallPhysics } = await import('../js/ballPhysics.js');
+const { buildPitch } = await import('../js/pitch.js');
 
 const dims = {
   length: CONFIG.pitch.length,
@@ -99,20 +100,60 @@ describe('TASK 06 — удар и независимость от игрока',
 });
 
 describe('TASK 06 — борды и ворота', () => {
-  it('мяч отскакивает от борда и не проходит сквозь него', () => {
-    // Борды стоят прямо по линиям поля: внутренняя грань — на линии (halfWidth)
+  it('мяч упруго отпружинивает от борда на линии и не проходит сквозь него', () => {
+    // Борды стоят прямо по линиям поля: внутренняя грань — на линии (halfWidth).
+    // Отскок живой: входящие 9 м/с → обратная скорость > 5.5 м/с (restitution
+    // борда 0.8 в среднем с мячом 0.62 ≈ 0.7 минус потери на качении).
     const line = CONFIG.pitch.width / 2;
     physics.reset({ x: 0, y: CONFIG.ball.radius, z: line - 1.5 });
-    physics.setVelocity({ x: 0, y: 0, z: 6 });
+    physics.setVelocity({ x: 0, y: 0, z: 9 });
     let maxZ = -Infinity;
+    let minVz = Infinity;
     for (let i = 0; i < 70; i++) {
       physics.setPlayerPose(-18, -11);
       physics.update(1 / 60);
       maxZ = Math.max(maxZ, physics.getPosition().z);
+      minVz = Math.min(minVz, physics.getVelocity().z);
     }
-    assert.ok(maxZ < line + CONFIG.ball.radius + 0.2,
+    assert.ok(maxZ < line + CONFIG.ball.radius + 0.08,
       `макс. z=${maxZ.toFixed(2)} (грань борда на линии ${line})`);
+    assert.ok(minVz < -5.5, `обратная скорость vz=${minVz.toFixed(2)} — мяч не пружинит от борда`);
     assert.ok(physics.getPosition().z < line - 0.5, 'мяч вернулся от борда');
+  });
+
+  it('мяч отпружинивает и от торцевого борда (вне створа ворот)', () => {
+    const lineX = CONFIG.pitch.length / 2;
+    physics.reset({ x: lineX - 1.5, y: CONFIG.ball.radius, z: 6 });
+    physics.setVelocity({ x: 9, y: 0, z: 0 });
+    let maxX = -Infinity;
+    let minVx = Infinity;
+    for (let i = 0; i < 70; i++) {
+      physics.setPlayerPose(-18, -11);
+      physics.update(1 / 60);
+      maxX = Math.max(maxX, physics.getPosition().x);
+      minVx = Math.min(minVx, physics.getVelocity().x);
+    }
+    assert.ok(maxX < lineX + CONFIG.ball.radius + 0.08,
+      `макс. x=${maxX.toFixed(2)} (грань торцевого борда на линии ${lineX})`);
+    assert.ok(minVx < -5.5, `обратная скорость vx=${minVx.toFixed(2)}`);
+  });
+
+  it('мяч в углу поля не вылетает сквозь стык бордов', () => {
+    const lineX = CONFIG.pitch.length / 2;
+    const lineZ = CONFIG.pitch.width / 2;
+    physics.reset({ x: lineX - 1.2, y: CONFIG.ball.radius, z: lineZ - 1.2 });
+    physics.setVelocity({ x: 6.4, y: 0, z: 6.4 });
+    let maxX = -Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < 90; i++) {
+      physics.setPlayerPose(-18, -11);
+      physics.update(1 / 60);
+      const p = physics.getPosition();
+      maxX = Math.max(maxX, p.x);
+      maxZ = Math.max(maxZ, p.z);
+    }
+    assert.ok(maxX < lineX + CONFIG.ball.radius + 0.1, `вылетел в углу по x: ${maxX.toFixed(2)}`);
+    assert.ok(maxZ < lineZ + CONFIG.ball.radius + 0.1, `вылетел в углу по z: ${maxZ.toFixed(2)}`);
   });
 
   it('мяч не проходит сквозь стойку ворот', () => {
@@ -138,6 +179,82 @@ describe('TASK 06 — борды и ворота', () => {
     assert.ok(pos.x < 21.4, `остановился в сетке: x=${pos.x}`);
     assert.ok(pos.y < CONFIG.pitch.goalHeight, 'мяч ниже перекладины');
     assert.ok(physics.getSpeed() < 2.5, `скорость после сетки ${physics.getSpeed()}`);
+  });
+});
+
+describe('Борды визуально: грани на линях, ряды сплошные, углы закрыты', () => {
+  const halfL = CONFIG.pitch.length / 2;
+  const halfW = CONFIG.pitch.width / 2;
+  const goalHalfW = CONFIG.pitch.goalWidth / 2;
+
+  function boardBoxes() {
+    const { group } = buildPitch(CONFIG);
+    group.updateMatrixWorld(true);
+    const boxes = [];
+    group.traverse((obj) => {
+      if (obj.isMesh && (obj.name === 'BoardCorner'
+        || obj.parent?.name?.startsWith('Boards_'))) {
+        boxes.push({ name: obj.name, parent: obj.parent.name, box: new THREE.Box3().setFromObject(obj) });
+      }
+    });
+    return boxes;
+  }
+
+  /** Покрытие отрезка [lo, hi] интервалами без разрывов > 0.05. */
+  function covered(intervals, lo, hi) {
+    const sorted = intervals.sort((a, b) => a[0] - b[0]);
+    let reach = lo;
+    for (const [a, b] of sorted) {
+      if (a > reach + 0.05) return false;
+      reach = Math.max(reach, b);
+    }
+    return reach >= hi - 0.05;
+  }
+
+  it('длинные борды: внутренняя грань на линии, сегменты без разрывов от угла до угла', () => {
+    const boxes = boardBoxes().filter((b) => b.parent.startsWith('Boards_z'));
+    assert.ok(boxes.length > 0, 'длинные борды найдены');
+    for (const b of boxes) {
+      const face = b.box.min.z > 0 ? b.box.min.z : -b.box.max.z;
+      assert.ok(Math.abs(face - halfW) < 0.03, `грань борда ${face.toFixed(3)} != линии ${halfW}`);
+    }
+    for (const s of [1, -1]) {
+      const intervals = boxes
+        .filter((b) => Math.sign(b.box.min.z + b.box.max.z) === s)
+        .map((b) => [b.box.min.x, b.box.max.x]);
+      assert.ok(covered(intervals, -halfL, halfL), `разрыв в длинном борду стороны ${s}`);
+    }
+  });
+
+  it('торцевые борды: грани на линях, покрывают отрезки от штанг до углов', () => {
+    const boxes = boardBoxes().filter((b) => b.parent.startsWith('Boards_x'));
+    assert.ok(boxes.length > 0, 'торцевые борды найдены');
+    for (const b of boxes) {
+      const face = b.box.min.x > 0 ? b.box.min.x : -b.box.max.x;
+      assert.ok(Math.abs(face - halfL) < 0.03, `грань борда ${face.toFixed(3)} != линии ${halfL}`);
+    }
+    for (const s of [1, -1]) {
+      for (const zs of [1, -1]) {
+        const intervals = boxes
+          .filter((b) => Math.sign(b.box.min.x + b.box.max.x) === s
+            && Math.sign(b.box.min.z + b.box.max.z) === zs)
+          .map((b) => [Math.min(Math.abs(b.box.min.z), Math.abs(b.box.max.z)),
+            Math.max(Math.abs(b.box.min.z), Math.abs(b.box.max.z))]);
+        assert.ok(covered(intervals, goalHalfW, halfW),
+          `разрыв в торцевом борду x=${s} z=${zs}`);
+      }
+    }
+  });
+
+  it('угловые блоки закрывают все четыре угла', () => {
+    const corners = boardBoxes().filter((b) => b.name === 'BoardCorner');
+    assert.equal(corners.length, 4, 'угловых блоков — 4');
+    for (const sx of [1, -1]) {
+      for (const sz of [1, -1]) {
+        const p = new THREE.Vector3(sx * (halfL + 0.15), CONFIG.stadium.boardHeight / 2, sz * (halfW + 0.15));
+        assert.ok(corners.some((c) => c.box.containsPoint(p)), `угол (${sx},${sz}) не закрыт`);
+      }
+    }
   });
 });
 

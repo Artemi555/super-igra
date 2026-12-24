@@ -226,14 +226,19 @@ function createGoal(pitchCfg, netBaseTexture, postMaterial, sideSign) {
   return goal;
 }
 
-/** Сегмент рекламного борда: текстура — на внутренней грани. */
-function createBoardSegment(lengthCfg, textures, schemeIndex, darkMaterial) {
+/**
+ * Сегмент рекламного борда: текстура — на внутренней грани.
+ * Толщина 0.3 м — как физический кубонд борда (half 0.15): при центре
+ * ±(линия + boardOffset 0.15) внутренняя грань визуала и физики совпадает
+ * с линией поля, мяч отскакивает точно от видимого борда.
+ */
+function createBoardSegment(lengthCfg, textures, schemeIndex, darkMaterial, length) {
   const { boardHeight } = lengthCfg;
   const scheme = textures[schemeIndex % textures.length];
   const faceMaterial = new THREE.MeshStandardMaterial({ map: scheme, roughness: 0.85 });
   // Порядок материалов BoxGeometry: [+x, −x, +y, −y, +z, −z]
   const materials = [darkMaterial, darkMaterial, darkMaterial, darkMaterial, faceMaterial, faceMaterial];
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(lengthCfg.segment, boardHeight, 0.12), materials);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(length, boardHeight, 0.3), materials);
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -455,20 +460,21 @@ export function buildPitch(config, options = {}) {
   ];
   const boardTextures = boardSchemes.map((scheme) => createBoardTexture(scheme, anisotropy));
   const boardDarkMaterial = new THREE.MeshStandardMaterial({ color: 0x14102b, roughness: 0.9 });
-  const boardCfg = { boardHeight: stadium.boardHeight, segment: stadium.boardSegmentLength - 0.4 };
+  const boardCfg = { boardHeight: stadium.boardHeight };
 
+  // Ряд бордов вдоль оси от `from` до `to` СПЛОШНОЙ: сегменты идут вплотную
+  // без разрывов (раньше ужимались на 0.4 м — мяч визуально пролетал в дыры
+  // и отскакивал от воздуха). Центр ряда — линия + boardOffset, толщина 0.3,
+  // поэтому внутренняя грань ровно на линии поля.
   const addBoardRun = (axis, sign, from, to) => {
     const run = new THREE.Group();
     run.name = `Boards_${axis}${sign > 0 ? 'Positive' : 'Negative'}`;
     const offset = (axis === 'z' ? halfW : halfL) + stadium.boardOffset;
     let scheme = 0;
-    for (let start = from; start < to - 0.01; start += stadium.boardSegmentLength) {
+    for (let start = from; start < to - 1e-4; start += stadium.boardSegmentLength) {
       const actual = Math.min(stadium.boardSegmentLength, to - start);
-      if (actual < 0.5) break;
       const center = start + actual / 2;
-      const segment = createBoardSegment(boardCfg, boardTextures, scheme++, boardDarkMaterial);
-      // Последний сегмент отрезка может быть короче (упор в штангу) — ужимаем по длине
-      segment.scale.x = (actual - 0.4) / boardCfg.segment;
+      const segment = createBoardSegment(boardCfg, boardTextures, scheme++, boardDarkMaterial, actual);
       segment.position.y = stadium.boardHeight / 2;
       if (axis === 'z') {
         segment.position.set(center, segment.position.y, sign * offset);
@@ -489,6 +495,24 @@ export function buildPitch(config, options = {}) {
   for (const sign of [1, -1]) {
     addBoardRun('x', sign, -pitch.width / 2, -goalHalfW);
     addBoardRun('x', sign, goalHalfW, pitch.width / 2);
+  }
+  // Угловые блоки 0.3×0.3: закрывают квадрат за стыком длинного и торцевого
+  // бордов — углы поля полностью закрыты, как в физике
+  for (const sx of [1, -1]) {
+    for (const sz of [1, -1]) {
+      const corner = new THREE.Mesh(
+        new THREE.BoxGeometry(0.3, stadium.boardHeight, 0.3),
+        boardDarkMaterial,
+      );
+      corner.name = 'BoardCorner';
+      corner.position.set(
+        sx * (halfL + stadium.boardOffset),
+        stadium.boardHeight / 2,
+        sz * (halfW + stadium.boardOffset),
+      );
+      corner.receiveShadow = true;
+      group.add(corner);
+    }
   }
 
   // ── Трибуны с пиксельной толпой (вдоль длинных сторон) ────────────────

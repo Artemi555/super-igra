@@ -76,14 +76,22 @@ describe('апгрейд-2 ИИ — решения носителя по рол�
   });
 
   it('линия удара перекрыта защитником — не бьём, но под крайним прессингом бьём', () => {
-    const fwd = carrier('fwd', 12, 0);
-    const blocker = [{ position: { x: 16.5, z: 0 } }]; // ровно на линии к воротам
-    assert.notEqual(decideCarrierAction(fwd, ballAt(12, 0), [fwd], blocker, AI_CFG).action, 'shoot',
-      'защитник в линии удара с дистанции — отложили удар');
+    // С апгрейда-4 под плотным прессингом возможен ложный замах (feint,
+    // random < fakeShotChance) — для проверки именно линии удара ставим 0.99
+    const orig = Math.random;
+    try {
+      Math.random = () => 0.99;
+      const fwd = carrier('fwd', 12, 0);
+      const blocker = [{ position: { x: 16.5, z: 0 } }]; // ровно на линии к воротам
+      assert.notEqual(decideCarrierAction(fwd, ballAt(12, 0), [fwd], blocker, AI_CFG).action, 'shoot',
+        'защитник в линии удара с дистанции — отложили удар');
 
-    const tight = [{ position: { x: 12.8, z: 0.6 } }]; // соперник впритык к носителю
-    assert.equal(decideCarrierAction(fwd, ballAt(12, 0), [fwd], tight, AI_CFG).action, 'shoot',
-      'прессинг вплотную — бьём, пока мяч не отобрали');
+      const tight = [{ position: { x: 12.8, z: 0.6 } }]; // соперник впритык к носителю
+      assert.equal(decideCarrierAction(fwd, ballAt(12, 0), [fwd], tight, AI_CFG).action, 'shoot',
+        'прессинг вплотную — бьём, пока мяч не отобрали');
+    } finally {
+      Math.random = orig;
+    }
   });
 });
 

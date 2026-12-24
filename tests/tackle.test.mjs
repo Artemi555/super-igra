@@ -118,11 +118,19 @@ describe('апгрейд-3 — намерения отборов в PlayerAI', (
 
   function runUntilAction(context, maxFrames = 240) {
     const ai = new PlayerAI({ home: { x: 0, z: 0 }, role: 'def', team: 'home', id: 'me' }, AI_CFG);
-    for (let i = 0; i < maxFrames; i++) {
-      const input = ai.update({ position: { x: 0, z: 0 } }, { ...context, dt: 1 / 60 });
-      if (input.action?.action === 'tackle') return input.action;
+    // Бросок на попытку отбора редкий (раз на окно retry ~1.2 с, шанс 0.5):
+    // без стаба тест флаки (~6% провала) — намерение проверяем детерминированно
+    const orig = Math.random;
+    try {
+      Math.random = () => 0;
+      for (let i = 0; i < maxFrames; i++) {
+        const input = ai.update({ position: { x: 0, z: 0 } }, { ...context, dt: 1 / 60 });
+        if (input.action?.action === 'tackle') return input.action;
+      }
+      return null;
+    } finally {
+      Math.random = orig;
     }
-    return null;
   }
 
   it('носитель вплотную — ИИDEF выдаёт намерение отбора стоя', () => {

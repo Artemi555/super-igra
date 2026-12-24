@@ -125,7 +125,7 @@ export class BallPhysics {
     return this._fixedBodyRef;
   }
 
-  _cuboid(half, position, { friction = 1, restitution = 0.3, multiplyRestitution = false } = {}) {
+  _cuboid(half, position, { friction = 1, restitution = 0.3, multiplyRestitution = false, maxRestitution = false } = {}) {
     const collider = this._rapier.ColliderDesc.cuboid(half.x, half.y, half.z)
       .setTranslation(position.x, position.y, position.z)
       .setFriction(friction)
@@ -135,6 +135,12 @@ export class BallPhysics {
     const multiply = this._rapier.CoefficientCombineRule?.Multiply;
     if (multiplyRestitution && multiply !== undefined) {
       collider.setRestitutionCombineRule(multiply);
+    }
+    // Борды: берём максимум с упругостью мяча — среднее правило с 0.62 мяча
+    // душило отскок от стенок (замер в тесте: 0.53 вместо обещанных 0.71).
+    const maxRule = this._rapier.CoefficientCombineRule?.Max;
+    if (maxRestitution && maxRule !== undefined) {
+      collider.setRestitutionCombineRule(maxRule);
     }
     this._world.createCollider(collider, this._fixedBody());
   }
@@ -158,7 +164,10 @@ export class BallPhysics {
     // ударов над перекладиной остаётся внутри и отскакивает обратно в игру,
     // а не улетает за стадион с телепортом на спаун.
     const physH = this._options.boardPhysicsHeight ?? 8;
-    const boardOptions = { friction: 0.7, restitution: 0.55 };
+    // Борды — упругие стенки по линиям поля: мяч пружинно отскакивает от них
+    // (Max-правило: эффективная упругость борда 0.85), трение умеренное,
+    // чтобы касательный импульс не гасил отскок и мяч не «лип» к борту.
+    const boardOptions = { friction: 0.35, restitution: 0.85, maxRestitution: true };
 
     // Земля: верх на y=0, с запасом под вылеты мяча за борды
     this._cuboid({ x: 45, y: 0.5, z: 35 }, { x: 0, y: -0.5, z: 0 },
@@ -188,7 +197,7 @@ export class BallPhysics {
       // и падает обратно (в сетку или в игру), а не улетает за стадион.
       // Стоит за линией ворот на глубине сетки, а не на самой линии.
       this._cuboid(
-        { x: 0.15, y: physH / 2, z: goalHalfW },
+        { x: 0.15, y: physH / 2, z: goalHalfW + 1 },
         { x: sx * (dims.halfLength + dims.goal.depth + 0.35), y: physH / 2, z: 0 },
         boardOptions,
       );
