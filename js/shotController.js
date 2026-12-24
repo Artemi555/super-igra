@@ -162,6 +162,13 @@ export class ShotController {
     this._cooldown = 0;
   }
 
+  /** Ложный удар: отменить замах до контакта (уход в финт вместо удара). */
+  cancelShot() {
+    if (!this._pending) return false;
+    this._pending = null;
+    return true;
+  }
+
   update(dt) {
     if (dt > 0) this._cooldown = Math.max(0, this._cooldown - dt);
     if (!this._pending) return;

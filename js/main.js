@@ -162,6 +162,10 @@ async function boot() {
     entity.downTimer = 0;
     entity.dashTimer = 0;
     entity.dashDir = null;
+    entity.holdingBall = false; // мяч в руках вратаря (апгрейд-4)
+    entity.spinTimer = 0;
+    entity.spinDir = 1;
+    entity.rouletteTimer = 0;
 
     // Вратари — отдельный ИИ (TASK 15), остальные — PlayerAI (TASK 12–14)
     entity.ai = role === 'gk'
@@ -236,12 +240,18 @@ async function boot() {
       entity.movement.state.facing = entity.team === 'away' ? -Math.PI / 2 : Math.PI / 2;
       entity.dribble.reset();
       entity.aiAction = null;
+      entity.holdingBall = false;
+      entity.downTimer = 0;
+      entity.dashTimer = 0;
+      entity.spinTimer = 0;
+      entity.rouletteTimer = 0;
       if (entity.animator.state === 'shoot' || entity.animator.state === 'dive') {
         entity.animator.setState('idle');
       }
     }
     switcher.setControlled(entities[0]);
     incomingPass = null;
+    callForPass = null;
     manualPose = false;
     ballPhysics.reset({ x: 0, y: CONFIG.ball.radius, z: 0 });
   }
@@ -268,6 +278,7 @@ async function boot() {
   let lastKick = null; // {type:'pass'|'shot', byId, byTeam, toId, at}
   let kickBeforeLast = null;
   let incomingPass = null; // {targetId, team, expiresAt} — летящий пас для ИИ-приёма (апгрейд)
+  let callForPass = null; // {targetId, team, expiresAt} — просьба паса от человека (апгрейд-4)
   const GOAL_ATTRIBUTION_WINDOW = 10; // сек: удар давнее 10 с голом не связывается
 
   function noteKick(kick) {
@@ -472,6 +483,7 @@ async function boot() {
   let prevSwitchPressed = false;
   let prevShootPressed = false;
   let prevPassPressed = false;
+  let prevPassCallPressed = false;
   let prevPausePressed = false;
   let prevEscapePressed = false;
   let prevSkillPressed = false;
@@ -499,6 +511,7 @@ async function boot() {
       const ballVelocity = ballPhysics.getVelocity();
       const ownerEntity = entities.find((entity) => entity.dribble.hasPossession) ?? null;
       if (ownerEntity) incomingPass = null; // мяч у кого-то — летящего паса больше нет
+      if (ownerEntity && callForPass && ownerEntity.id === callForPass.targetId) callForPass = null; // мяч дошёл до позвавшего
       const supporterIds = entities
         .filter((entity) => entity.team === ownerEntity?.team && entity.id !== ownerEntity?.id)
         .map((entity) => entity.id);
@@ -516,6 +529,23 @@ async function boot() {
           const skillPressed = snapshot.skill && !prevSkillPressed;
           prevSkillPressed = snapshot.skill;
           if (skillPressed && canMove && active.dribble.hasPossession && canActWithBall(matchState.state)) {
+            let skillHandled = false;
+            if (active.shot.isPending) {
+              // Ложный удар: отменяем замах и ПРОДОЛЖАЕМ в финт/радугу ниже —
+              // skillHandled не ставим, иначе игрок просто теряет удар
+              active.shot.cancelShot();
+            }
+            if (!skillHandled) {
+              const f0 = active.movement.state.facing;
+              const aheadDot = inputMove.x * Math.sin(f0) + inputMove.z * Math.cos(f0);
+              if (aheadDot < -0.3) {
+                // Назад + F: на малой скорости — радуга, на скорости — рулетка
+                skillHandled = active.lastMoved.speed >= 3
+                  ? executeRoulette(active)
+                  : executeRainbow(active);
+              }
+            }
+            if (!skillHandled) {
             const f = active.movement.state.facing;
             const ahead = { x: Math.sin(f), z: Math.cos(f) };
             const right = { x: -Math.cos(f), z: Math.sin(f) };
@@ -545,6 +575,7 @@ async function boot() {
             const len = Math.hypot(mx, mz) || 1;
             feintMove = { x: mx / len, z: mz / len };
             feintFrames = 18;
+            }
           }
           if (feintFrames > 0) {
             move = feintMove;
@@ -572,6 +603,9 @@ async function boot() {
             incomingPass: incomingPass && clock.elapsed <= incomingPass.expiresAt
               ? { targetId: incomingPass.targetId, team: incomingPass.team }
               : null,
+            callForPass: callForPass && clock.elapsed <= callForPass.expiresAt
+              ? { targetId: callForPass.targetId, team: callForPass.team }
+              : null,
             dt,
           });
           entity.aiAction = aiInput.action ?? null;
@@ -595,6 +629,14 @@ async function boot() {
           sprint = true;
         }
         const moved = entity.movement.update(dt, move, sprint);
+
+        // Рулетка (апгрейд-4): визуальный разворот корпуса на 360° за манёвр
+        if (entity.spinTimer > 0) {
+          entity.spinTimer -= dt;
+          entity.movement.state.facing += dt * (Math.PI * 2 / 0.55) * (entity.spinDir || 1);
+          moved.facing = entity.movement.state.facing;
+        }
+        if (entity.rouletteTimer > 0) entity.rouletteTimer -= dt;
 
         // ИИ-вратарь всегда смотрит на мяч (а не по движению стрейфа) — TASK 15
         if (entity.role === 'gk' && !isControlled) {
@@ -642,6 +684,16 @@ async function boot() {
           entity.tackle.update(dt);
           if (owner && entity !== owner) continue;
           if (entity.shot.isPending) continue; // замах удара — пауза ведения
+          if (entity.holdingBall && entity.dribble.hasPossession) {
+            // Мяч в руках вратаря: держим у груди, ведение не трогает мяч
+            const f = entity.lastMoved.facing;
+            ballPhysics.reset({
+              x: entity.lastMoved.position.x + Math.sin(f) * 0.35,
+              y: 1.05,
+              z: entity.lastMoved.position.z + Math.cos(f) * 0.35,
+            });
+            continue;
+          }
           entity.dribble.update(dt, entity.lastMoved);
           if (!owner && entity.dribble.hasPossession) owner = entity;
         }
@@ -652,7 +704,102 @@ async function boot() {
 
       // Отбор/подкат (апгрейд-3): исполнение исхода TackleController для пары
       // «отбирающий — носитель». Владение/мяч/таймеры — здесь, вероятности — в контроллере.
+      // Радуга (апгрейд-4): мяч перебрасывается через голову соперника перед
+      // носителем, носитель рывком уходит мимо него и подбирает мяч после отскока.
+      function executeRainbow(entity) {
+        const ballPos = ballPhysics.getPosition();
+        let opp = null;
+        let nd = Infinity;
+        for (const other of entities) {
+          if (other.team === entity.team) continue;
+          const d = Math.hypot(other.position.x - ballPos.x, other.position.z - ballPos.z);
+          if (d < nd) { nd = d; opp = other; }
+        }
+        if (!opp || nd > 2.2) return false;
+        const f = entity.lastMoved.facing;
+        const ahead = { x: Math.sin(f), z: Math.cos(f) };
+        const toOppX = opp.position.x - ballPos.x;
+        const toOppZ = opp.position.z - ballPos.z;
+        if (toOppX * ahead.x + toOppZ * ahead.z <= 0) return false; // соперник не впереди
+        let awayX = -toOppX;
+        let awayZ = -toOppZ;
+        const len = Math.hypot(awayX, awayZ) || 1;
+        awayX /= len; awayZ /= len;
+        entity.dribble.release();
+        ballPhysics.setVelocity({
+          x: awayX * 3.0 + ahead.x * 2.4,
+          y: 5.4,
+          z: awayZ * 3.0 + ahead.z * 2.4,
+        });
+        let perpX = -ahead.z;
+        let perpZ = ahead.x;
+        if (perpX * awayX + perpZ * awayZ < 0) { perpX = -perpX; perpZ = -perpZ; }
+        const dx = ahead.x * 0.75 + perpX * 0.75;
+        const dz = ahead.z * 0.75 + perpZ * 0.75;
+        const dl = Math.hypot(dx, dz) || 1;
+        entity.dashDir = { x: dx / dl, z: dz / dl };
+        entity.dashTimer = 0.45;
+        return true;
+      }
+
+      // Марсельская рулетка (апгрейд-4): разворот на 360° с мячом под защитой —
+      // носитель неуязвим для отборов на время манёвра и уходит рывком вбок.
+      function executeRoulette(entity) {
+        const ballPos = ballPhysics.getPosition();
+        let opp = null;
+        let nd = Infinity;
+        for (const other of entities) {
+          if (other.team === entity.team) continue;
+          const d = Math.hypot(other.position.x - ballPos.x, other.position.z - ballPos.z);
+          if (d < nd) { nd = d; opp = other; }
+        }
+        entity.spinTimer = 0.55;
+        entity.spinDir = opp && (opp.position.z - ballPos.z) * Math.cos(entity.lastMoved.facing) >= 0 ? 1 : -1;
+        entity.rouletteTimer = 0.7;
+        const f = entity.lastMoved.facing;
+        const ahead = { x: Math.sin(f), z: Math.cos(f) };
+        let perpX = -ahead.z;
+        let perpZ = ahead.x;
+        if (opp && perpX * (ballPos.x - opp.position.x) + perpZ * (ballPos.z - opp.position.z) < 0) {
+          perpX = -perpX; perpZ = -perpZ;
+        }
+        // Дэш преимущественно вперёд: боковой увод отрывал мяч от носителя
+        // (плейтест апгрейда-4: loose всплески), спин продаёт манёвр визуально.
+        const dx = ahead.x * 1.0 + perpX * 0.35;
+        const dz = ahead.z * 1.0 + perpZ * 0.35;
+        const dl = Math.hypot(dx, dz) || 1;
+        entity.dashDir = { x: dx / dl, z: dz / dl };
+        entity.dashTimer = 0.4;
+        return true;
+      }
+
+      // Ложный удар ИИ (апгрейд-4): замах без удара — рывок мимо ближайшего соперника.
+      function executeFakeShot(entity) {
+        const ballPos = ballPhysics.getPosition();
+        let opp = null;
+        let nd = Infinity;
+        for (const other of entities) {
+          if (other.team === entity.team) continue;
+          const d = Math.hypot(other.position.x - ballPos.x, other.position.z - ballPos.z);
+          if (d < nd) { nd = d; opp = other; }
+        }
+        const f = entity.lastMoved.facing;
+        const ahead = { x: Math.sin(f), z: Math.cos(f) };
+        let perpX = -ahead.z;
+        let perpZ = ahead.x;
+        if (opp && perpX * (ballPos.x - opp.position.x) + perpZ * (ballPos.z - opp.position.z) < 0) {
+          perpX = -perpX; perpZ = -perpZ;
+        }
+        const dx = ahead.x * 0.35 + perpX;
+        const dz = ahead.z * 0.35 + perpZ;
+        const dl = Math.hypot(dx, dz) || 1;
+        entity.dashDir = { x: dx / dl, z: dz / dl };
+        entity.dashTimer = 0.34;
+        return true;
+      }
+
       function executeTackleAttempt(tackler, carrier, type) {
+        if (carrier.rouletteTimer > 0) return { attempted: false, success: false, reason: 'protected' };
         const res = tackler.tackle.tryTackle(type, {
           tacklerState: tackler.lastMoved,
           carrierState: carrier.lastMoved,
@@ -690,6 +837,8 @@ async function boot() {
       prevShootPressed = snapshot.shoot;
       const passPressed = snapshot.pass && !prevPassPressed;
       prevPassPressed = snapshot.pass;
+      const passCallPressed = snapshot.passCall && !prevPassCallPressed;
+      prevPassCallPressed = snapshot.passCall;
 
       const aimDirection = (inputMove.x !== 0 || inputMove.z !== 0)
         ? inputMove
@@ -700,13 +849,22 @@ async function boot() {
         shotStarted = active.shot.tryShoot(active.lastMoved, aimDirection).success;
         if (shotStarted) noteShot(active);
       }
-      if (!shotStarted && passPressed && !manualPose && canActWithBall(matchState.state)) {
+      if (!shotStarted && (passPressed || passCallPressed) && !manualPose && canActWithBall(matchState.state)) {
         const passResult = active.pass.tryPass(active.lastMoved, aimDirection);
         if (passResult?.success) {
+          active.holdingBall = false; // пас/бросок рукой из рук — мяч отпущен
           noteKick({ type: 'pass', byId: active.id, byTeam: active.team, toId: passResult.targetId ?? null, at: clock.elapsed });
           if (passResult.targetId) {
             incomingPass = { targetId: passResult.targetId, team: active.team, expiresAt: clock.elapsed + 2.5 };
           }
+        }
+      }
+
+      // Кнопка C без мяча: попросить мяч у партнёра-владельца (апгрейд-4)
+      if (passCallPressed && !active.dribble.hasPossession && canActWithBall(matchState.state)) {
+        const ownerNow = entities.find((e) => e.team === active.team && e.dribble.hasPossession) ?? null;
+        if (ownerNow && ownerNow !== active) {
+          callForPass = { targetId: active.id, team: active.team, expiresAt: clock.elapsed + 2.5 };
         }
       }
 
@@ -730,6 +888,12 @@ async function boot() {
         } else if (entity.aiAction.action === 'tackle') {
           const carrier = entities.find((e) => e.team !== entity.team && e.dribble.hasPossession) ?? null;
           if (carrier) executeTackleAttempt(entity, carrier, entity.aiAction.tackleType ?? 'standing');
+        } else if (entity.aiAction.action === 'feint') {
+          executeFakeShot(entity); // ложный удар ИИ (апгрейд-4)
+        } else if (entity.aiAction.action === 'rainbow') {
+          executeRainbow(entity);
+        } else if (entity.aiAction.action === 'roulette') {
+          executeRoulette(entity);
         } else if (entity.aiAction.type === 'dive') {
           // direction из goalkeeperAI — мировая сторона (знак по Z); корню нужен знак наклона
           const tiltSign = Math.sign(Math.sin(entity.group.rotation.y)) || 1;
@@ -739,30 +903,52 @@ async function boot() {
           const vel = ballPhysics.getVelocity();
           ballPhysics.applyVelocityChange({ x: -vel.x * 0.85, y: -vel.y * 0.85, z: -vel.z * 0.85 });
           entity.dribble.forceAcquire();
+          entity.holdingBall = true; // мяч — в руках вратаря (апгрейд-4)
         } else if (entity.aiAction.type === 'distribute') {
-          // Вынос после ловли: вратарь отпускает мяч далеко вперёд на фланг,
-          // подальше от ближайшего соперника (сборные бегут на подбор/приём)
-          const vel = ballPhysics.getVelocity();
-          ballPhysics.setVelocity({ x: 0, y: vel.y, z: 0 });
-          entity.dribble.release();
           const side = getAttackGoalSide(entity.team);
-          // Вынос — длинный, вперёд на свободный фланг (подальше от ближайшего
-          // соперника): свои подбирают отскок уже в середине поля. Вынос
-          // «в ноги самому выдвинутому» при глубокой команде возвращал мяч
-          // петлёй: соперник перехватывал рядом с вратарём каждые ~2 секунды.
-          let nearOpp = null;
-          let nearDist = Infinity;
-          for (const other of entities) {
-            if (other.team === entity.team) continue;
-            const d = Math.hypot(other.position.x - ballNow.x, other.position.z - ballNow.z);
-            if (d < nearDist) { nearDist = d; nearOpp = other; }
+          if (entity.holdingBall) {
+            // Бросок рукой (апгрейд-4): мяч уходит из рук в открывание партнёру
+            entity.holdingBall = false;
+            entity.dribble.release();
+            let bestMate = null;
+            let bestScore = -Infinity;
+            for (const other of entities) {
+              if (other.team !== entity.team || other === entity || other.role === 'gk') continue;
+              let nearOppD = Infinity;
+              for (const opp of entities) {
+                if (opp.team === entity.team) continue;
+                nearOppD = Math.min(nearOppD, Math.hypot(opp.position.x - other.position.x, opp.position.z - other.position.z));
+              }
+              const distMate = Math.hypot(other.position.x - ballNow.x, other.position.z - ballNow.z);
+              const score = other.position.x * side * 0.6 + Math.min(nearOppD, 8) * 1.6 - distMate * 0.05;
+              if (score > bestScore) { bestScore = score; bestMate = other; }
+            }
+            const tx = bestMate ? bestMate.position.x + bestMate.movement.state.velocity.x * 0.35 : ballNow.x + side * 18;
+            const tz = bestMate ? bestMate.position.z + bestMate.movement.state.velocity.z * 0.35 : ballNow.z;
+            const tdx = tx - ballNow.x;
+            const tdz = tz - ballNow.z;
+            const tdist = Math.hypot(tdx, tdz) || 1;
+            const speed = Math.min(20, Math.max(10, 6 + tdist * 0.45));
+            ballPhysics.setVelocity({ x: (tdx / tdist) * speed, y: 4.2, z: (tdz / tdist) * speed });
+          } else {
+            // Вынос с ноги — длинный, вперёд на свободный фланг (как прежде)
+            const vel = ballPhysics.getVelocity();
+            ballPhysics.setVelocity({ x: 0, y: vel.y, z: 0 });
+            entity.dribble.release();
+            let nearOpp = null;
+            let nearDist = Infinity;
+            for (const other of entities) {
+              if (other.team === entity.team) continue;
+              const d = Math.hypot(other.position.x - ballNow.x, other.position.z - ballNow.z);
+              if (d < nearDist) { nearDist = d; nearOpp = other; }
+            }
+            const flank = nearOpp && ballNow.z >= nearOpp.position.z ? 1 : -1;
+            ballPhysics.kick({
+              direction: { x: side * 0.85, z: flank * 0.5 },
+              power: 20,
+              lift: 2.5,
+            });
           }
-          const flank = nearOpp && ballNow.z >= nearOpp.position.z ? 1 : -1;
-          ballPhysics.kick({
-            direction: { x: side * 0.85, z: flank * 0.5 },
-            power: 20,
-            lift: 2.5,
-          });
         } else if (entity.aiAction.action === 'pass') {
           const mate = entities.find((other) => other.id === entity.aiAction.targetId);
           if (mate) {

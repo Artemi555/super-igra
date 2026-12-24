@@ -12,7 +12,7 @@
 export const GAME_CODES = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD',
   'ShiftLeft', 'ShiftRight',
-  'KeyE', 'KeyQ', 'KeyF', 'KeyP',
+  'KeyE', 'KeyQ', 'KeyF', 'KeyP', 'KeyC',
   'Space', 'Escape',
 ]);
 
@@ -91,6 +91,7 @@ export class PlayerController {
       right: this._keys.has('KeyD'),
       sprint: this.sprint,
       pass: this._keys.has('KeyE'),
+      passCall: this._keys.has('KeyC'), // отдельная кнопка: пас / попросить мяч у партнёра
       switchPlayer: this._keys.has('KeyQ'),
       skill: this._keys.has('KeyF'),
       pause: this._keys.has('KeyP'),

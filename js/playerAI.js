@@ -75,6 +75,17 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   tackleSlideCd: 4.5,
   tackleStandingRetry: 0.7,
   tackleSlideRetry: 1.2,
+  // Апгрейд-4: ложный удар, радуга, рулетка и просьба паса
+  fakeShotChance: 0.45,
+  fakeShotRange: 1.6,
+  // Скиллы — редкая изюминка, а не дефолт: проверки покадровые, поэтому
+  // номинальные шансы малы, а радиусы плотные (плейтест апгрейда-4).
+  rainbowChance: 0.01,
+  rainbowRange: 1.35,
+  rainbowMaxSpeed: 3.5,
+  rouletteChance: 0.004,
+  rouletteRange: 1.6,
+  skillCd: 3.5,
   tackleSlideCarrierSpeed: 3.2,
   // Апгрейд-2: роли в решениях, забегания форварда, скорость первого решения
   roleShootRangeMul: Object.freeze({ fwd: 1.3, mid: 1, def: 0.65, gk: 0.8 }),
@@ -284,10 +295,16 @@ export function decideCarrierAction(player, ball, teammates = [], opponents = []
     }
   }
   if (!laneBlocked && distanceToGoal <= shootRangeEff && Math.abs(ball.position.z) <= 8) {
+    // Ложный удар (апгрейд-4): соперник вплотную — замах и уход в рывок мимо
+    // него вместо удара, защитник клюёт на замах и остаётся сзади.
+    if (pressure <= c.fakeShotRange && Math.random() < c.fakeShotChance) {
+      return { action: 'feint', reason: 'fake-shot', distanceToGoal, pressure };
+    }
     return { action: 'shoot', reason: 'in-range', distanceToGoal, pressure };
   }
 
   let best = null;
+  const mateStats = new Map();
   for (const mate of teammates) {
     if (mate === player || (player.id && mate.id === player.id)) continue;
     if ((mate.role ?? 'mid') === 'gk') continue; // пас вратарю своим ИИ не отдаём
@@ -303,9 +320,28 @@ export function decideCarrierAction(player, ball, teammates = [], opponents = []
     }
     lane = Math.min(lane, 8);
 
+    if (mate.id) mateStats.set(mate.id, { advance, openness, lane, distance });
     const score = advance * 0.6 + openness * 1.1 + lane * 0.9 - distance * 0.12;
     if (!best || score > best.score) {
       best = { targetId: mate.id ?? null, advance, openness, lane, score, distance };
+    }
+  }
+
+  // Просьба паса (апгрейд-4): партнёр позвал мяч (кнопка C у человека) —
+  // отдаём именно ему при живой линии, без формальных причин выше.
+  if (ball.call?.targetId && ball.call.team === (player.team ?? 'home')) {
+    const cs = mateStats.get(ball.call.targetId);
+    if (cs && cs.lane >= 0.9 && cs.openness >= 1.4 && cs.distance <= 20) {
+      return {
+        action: 'pass',
+        targetId: ball.call.targetId,
+        reason: 'call',
+        distanceToGoal,
+        pressure,
+        advance: cs.advance,
+        openness: cs.openness,
+        lane: cs.lane,
+      };
     }
   }
 
@@ -522,6 +558,7 @@ export class PlayerAI {
     this._decisionTimer = 0.3; // первое решение — вскоре после получения мяча
     this._tackleStandingCd = 0;
     this._tackleSlideCd = 0;
+    this._skillCd = 0;
     this._time = 0; // накопленное игровое время экземпляра (для финтов)
     this._feintUntil = 0;
     this._feintCooldownUntil = 0;
@@ -570,6 +607,7 @@ export class PlayerAI {
           ownerTeam: context.ballOwnerTeam ?? null,
           ownerId: context.ballOwnerId ?? null,
           incoming: context.incomingPass ?? null, // летящий пас: {targetId, team}
+          call: context.callForPass ?? null, // просьба паса мне: {targetId, team}
         }
       : null;
 
@@ -628,11 +666,35 @@ export class PlayerAI {
       this._decisionTimer = Math.min(this._decisionTimer, this._cfg.gainDecisionDelay);
     }
 
+    // Радуга и рулетка ИИ (апгрейд-4): плотный соперник впереди на малой
+    // скорости — радуга через него; на скорости с соперником рядом — рулетка
+    // (разворот с мячом под защитой). Исполняет main по действию носителя.
+    if (!action && mode === 'carry' && this._skillCd <= 0 && ball?.ownerId === this._id) {
+      const { opponent, distance } = nearestOpponent(ball.position, context.opponents ?? []);
+      const attackSide = getAttackGoalSide(this._team);
+      const ahead = opponent
+        ? (opponent.position.x - ball.position.x) * attackSide > -0.5
+        : false;
+      const mySpeed = Math.hypot(state.velocity?.x ?? 0, state.velocity?.z ?? 0);
+      if (opponent && ahead && distance <= this._cfg.rainbowRange
+        && mySpeed < this._cfg.rainbowMaxSpeed
+        && Math.random() < this._cfg.rainbowChance) {
+        action = { action: 'rainbow' };
+        this._skillCd = this._cfg.skillCd;
+      } else if (opponent && distance <= this._cfg.rouletteRange
+        && mySpeed >= this._cfg.rainbowMaxSpeed
+        && Math.random() < this._cfg.rouletteChance) {
+        action = { action: 'roulette' };
+        this._skillCd = this._cfg.skillCd;
+      }
+    }
+
     // Отборы и подкаты ИИ (апгрейд-3): в защитных режимах, когда мяч у
     // соперника рядом, пробуем отобрать/подкатить по ситуации и кулдауну.
     // Исполнение и проверка дистанции/шансов — TackleController в main.
     this._tackleStandingCd -= dt;
     this._tackleSlideCd -= dt;
+    this._skillCd -= dt;
     if (!action && ball?.ownerTeam && ball.ownerTeam !== this._team
       && ball.ownerId && ball.ownerId !== this._id && (mode === 'press' || mode === 'defend')) {
       const distToBall = Math.hypot(
@@ -669,6 +731,8 @@ export class PlayerAI {
     });
     // Приёмы защиты (апгрейд): выпад — спринт в мяч; джокеинг — шаг вполсилы
     if (forceSprint) input.sprint = true;
+    // Позвал мяч — открываюсь на скорости, чтобы линия передачи была видна
+    if (ball?.call?.targetId === this._id && ball.call.team === this._team) input.sprint = true;
     if (speedScale) {
       input.move.x *= speedScale;
       input.move.z *= speedScale;

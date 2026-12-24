@@ -216,6 +216,15 @@ export const CONFIG = Object.freeze({
     tackleSlideCd: 4.5,
     tackleStandingRetry: 0.7,
     tackleSlideRetry: 1.2,
+    // Апгрейд-4: ложный удар, радуга, рулетка
+    fakeShotChance: 0.45, // соперник вплотную к носителю в радиусе удара — шанс ложного замаха
+    fakeShotRange: 1.6,
+    rainbowChance: 0.01, // покадровая проверка — шанс малый, иначе скилл каждый кадр
+    rainbowRange: 1.35,
+    rainbowMaxSpeed: 3.5,
+    rouletteChance: 0.004,
+    rouletteRange: 1.6,
+    skillCd: 3.5, // общий кулдаун радуги/рулетки ИИ, с
     tackleSlideCarrierSpeed: 3.2, // подкат уместен против быстрого носителя
     // Апгрейд-2: роли в решениях носителя, забегания, первое решение, подход к защитнику
     roleShootRangeMul: Object.freeze({ fwd: 1.3, mid: 1, def: 0.65, gk: 0.8 }),
