@@ -142,9 +142,9 @@ async function boot() {
     );
 
     // Вратари — отдельный ИИ (TASK 15), остальные — PlayerAI (TASK 12–14)
-    entity.ai = def.role === 'gk'
+    entity.ai = role === 'gk'
       ? new GoalkeeperAI(
-          { team: def.team, home },
+          { team, home },
           {
             ...CONFIG.goalkeeper,
             goalLineX: pitch.dimensions.halfLength,
@@ -153,7 +153,7 @@ async function boot() {
           },
         )
       : new PlayerAI(
-          { home, role: def.role, team: def.team, id: def.id },
+          { home, role, team, id },
           {
             ...CONFIG.ai,
             goalLineX: pitch.dimensions.halfLength,
