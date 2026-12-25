@@ -100,7 +100,7 @@ describe('TASK 07 — ведение по прямой', () => {
     assert.ok(ballPlayerDistance() < 2.3, `мяч под контролем: ${ballPlayerDistance()} м`);
   });
 
-  it('v3: мяч плотно у ног на джоге (пружина), на остановке спокойно стоит у точки', () => {
+  it('v4: мяч плотно у ног на джоге (пружина), на остановке спокойно стоит у точки', () => {
     resetScenario({ x: 1.2, y: CONFIG.ball.radius, z: 0 });
     for (let i = 0; i < 60; i++) stepGame({ x: 1, z: 0 });
     assert.equal(dribble.hasPossession, true);
@@ -113,8 +113,8 @@ describe('TASK 07 — ведение по прямой', () => {
       if (dribble.hasPossession) possessionFrames++;
     }
     const spread = Math.max(...distances) - Math.min(...distances);
-    // Касательная модель: мяч убегает вперёд и возвращается к ноге — дистанция
-    // заметно гуляет, но не выходит за радиус потери и не липнет к корпусу
+    // Пружина v4: дистанция заметно дышит (разгон/касания), но не выходит
+    // за радиус потери и не липнет к корпусу
     assert.ok(spread > 0.12, `мяч живой: дистанция гуляет, разброс ${spread.toFixed(2)} м`);
     assert.ok(Math.min(...distances) < 1.3, `мяч возвращается к точке касания: min ${Math.min(...distances).toFixed(2)} м`);
     assert.ok(Math.max(...distances) < 2.05, `мяч под контролем: max ${Math.max(...distances).toFixed(2)} м`);
@@ -131,7 +131,7 @@ describe('TASK 07 — ведение по прямой', () => {
     assert.ok(physics.getSpeed() < 0.8, `мяч почти стоит: ${physics.getSpeed().toFixed(2)} м/с`);
   });
 
-  it('v2: на спринте мяч выбивается дальше вперёд, чем на джоге', () => {
+  it('v4: на спринте мяч выбивается дальше вперёд, чем на джоге', () => {
     const meanAhead = (sprint) => {
       resetScenario({ x: 1.2, y: CONFIG.ball.radius, z: 0 });
       const ds = [];
@@ -147,7 +147,7 @@ describe('TASK 07 — ведение по прямой', () => {
       `спринт выбивает мяч дальше: спринт ${sprint.toFixed(2)} м vs джог ${jog.toFixed(2)} м`);
   });
 
-  it('v3: резкий разворот на спринте отрывает мяч (смешанная модель: потеря только на манёвре)', () => {
+  it('v4: резкий разворот на спринте отрывает мяч (смешанная модель: потеря только на манёвре)', () => {
     resetScenario({ x: 1.2, y: CONFIG.ball.radius, z: 0 });
     for (let i = 0; i < 120; i++) stepGame({ x: 1, z: 0 }, true); // спринт на восток
     assert.equal(dribble.hasPossession, true, 'на спринте по прямой мяч под контролем');
@@ -161,7 +161,24 @@ describe('TASK 07 — ведение по прямой', () => {
       `на резком развороте мяч отрывается от игрока: max ${maxDist.toFixed(2)} м`);
   });
 
-  it('v2: быстрый мяч гасится первым касанием (приём с амортизацией)', () => {
+  it('v4: у неподвижного игрока мяч стоит перед ногами и не бьётся о капсулу корпуса', () => {
+    resetScenario({ x: 1.0, y: CONFIG.ball.radius, z: 0 });
+    for (let i = 0; i < 90; i++) stepGame({ x: 0, z: 0 }); // устояться без движения
+    const distances = [];
+    for (let i = 0; i < 60; i++) {
+      stepGame({ x: 0, z: 0 });
+      distances.push(ballPlayerDistance());
+    }
+    assert.equal(dribble.hasPossession, true);
+    // Контакт мяч–капсула игрока = 0.60 м; точка v3 стояла на 0.45 м — мяч
+    // прижимался к корпусу и дёргался. v4 держит мяч вне корпуса, спокойно.
+    assert.ok(Math.min(...distances) > 0.65,
+      `мяч вне корпуса: min ${Math.min(...distances).toFixed(2)} м`);
+    assert.ok(physics.getSpeed() < 0.35,
+      `мяч почти неподвижен: ${physics.getSpeed().toFixed(2)} м/с`);
+  });
+
+  it('v4: быстрый мяч гасится первым касанием (приём с амортизацией)', () => {
     resetScenario({ x: 4, y: CONFIG.ball.radius, z: 0 });
     physics.setVelocity({ x: -9, y: 0, z: 0 }); // мяч летит прямо в неподвижного игрока
     for (let i = 0; i < 45; i++) stepGame({ x: 0, z: 0 });
