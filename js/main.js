@@ -574,7 +574,7 @@ async function boot() {
     cameraController.resetView();
     cameraController.setTarget(0, 0, 0);
     ui.setAnimationState('idle');
-    ui.setStatus('Просмотр анимаций: WASD — движение, F/G/R/T — финты, E — отбор, Space — удар с мячом / подкат без мяча, C — мяч к ноге, Esc — в меню.');
+    ui.setStatus('Просмотр анимаций: WASD — движение, F/G/R/T — финты, E — пас с мячом / отбор без мяча, Space — удар с мячом / подкат без мяча, C — мяч к ноге, Esc — в меню.');
   }
 
   function exitShowcase() {
@@ -669,6 +669,11 @@ async function boot() {
       showcaseSide = skillSide;
       hero.animator.roulette(skillSide);
       setDash(ahead.x + right.x * skillSide * 0.35, ahead.z + right.z * skillSide * 0.35, 0.4);
+    } else if (tacklePressed && hero.dribble.hasPossession) {
+      // Как в матче: с мячом E — пас (не отбор). Раньше в просмотре E всегда
+      // играл отбор, поэтому паса не было, а мяч только тыкался вперёд.
+      const aim = (inputMove.x !== 0 || inputMove.z !== 0) ? inputMove : ahead;
+      hero.pass.tryPass(hero.movement.state, aim);
     } else if (tacklePressed) {
       hero.animator.tackle(legSide);
       if (toBallDist > 0.05) setDash(toBallX, toBallZ, 0.18);
@@ -721,7 +726,9 @@ async function boot() {
 
     // Замах удара обязан доходить до контакта через shot.update: без него pending висит
     // вечно — анимация shoot играется, мяч отпущен, ведение на паузе, удара нет.
+    // pass.update — чтобы кулдаун паса не залипал в просмотре.
     hero.shot.update(dt);
+    hero.pass.update(dt);
     if (!hero.shot.isPending) hero.dribble.update(dt, moved);
     ballPhysics.update(dt);
     cameraController.setTarget(moved.position.x, 0, moved.position.z);
