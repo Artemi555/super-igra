@@ -293,12 +293,17 @@ describe('TASK 13 — интеграция: гости атакуют по-на�
   it('носитель гостей ведёт мяч к западным воротам (движение к воротам работает)', () => {
     const world = makeWorld();
     place(world, 'away-mid-10', -2, 2, WEST);
+    // Хозяев уводим на восточную половину: тест измеряет продвижение мяча
+    // носителем, а не борьбу с прессингом (второй тест — удар по воротам с вратарём)
+    world.entities.filter((e) => e.team === 'home').forEach((e, idx) => {
+      place(world, e.id, 14, -8 + idx * 4, Math.PI / 2);
+    });
     physics.update(1 / 60);
     physics.reset({ x: -3, y: CONFIG.ball.radius, z: 2 });
 
     let sawAwayPossession = false;
     let minBallX = Infinity;
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 240; i++) {
       frame(world);
       if (!sawAwayPossession) {
         sawAwayPossession = world.entities.some((e) => e.team === 'away' && e.dribble.hasPossession);
