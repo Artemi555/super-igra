@@ -107,6 +107,30 @@ export function computeShotVelocity(ballPos, targetPoint, power, gravityAbs = 9.
   };
 }
 
+/**
+ * Баллистика радуги: мяч должен взлететь на apexHeight (выше головы
+ * соперника ~1.72 м + радиус мяча) и приземлиться в landingPoint.
+ * Горизонтальная скорость — из времени полёта до апекса и обратно,
+ * вертикальная — из нужного апекса. Воздух даёт малое сопротивление,
+ * поправка не нужна.
+ */
+export function computeRainbowVelocity(ballPos, landingPoint, apexHeight = 2.15, gravityAbs = 9.81) {
+  const g = Math.max(gravityAbs, 0.1);
+  const apexY = Math.max(apexHeight, ballPos.y + 0.2);
+  const vy = Math.sqrt(2 * g * (apexY - ballPos.y));
+  const targetY = landingPoint?.y ?? ballPos.y;
+  const flightTime = vy / g + Math.sqrt(2 * Math.max(0, apexY - targetY) / g);
+  return {
+    velocity: {
+      x: ((landingPoint?.x ?? ballPos.x) - ballPos.x) / flightTime,
+      y: vy,
+      z: ((landingPoint?.z ?? ballPos.z) - ballPos.z) / flightTime,
+    },
+    flightTime,
+    apexY,
+  };
+}
+
 export class ShotController {
   /**
    * @param {object} ballPhysics BallPhysics (Rapier)

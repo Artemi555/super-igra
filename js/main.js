@@ -21,7 +21,7 @@ import { AnimationController } from './animationController.js';
 import { PlayerMovement } from './playerMovement.js';
 import { DribbleController } from './dribbleController.js';
 import { PassController } from './passController.js';
-import { ShotController } from './shotController.js';
+import { ShotController, computeRainbowVelocity } from './shotController.js';
 import { TackleController } from './tackleController.js';
 import { PlayerAI } from './playerAI.js';
 import { PlayerSwitcher } from './playerSwitcher.js';
@@ -50,6 +50,102 @@ export function resolveEscapeAction({ finalVisible = false, paused = false, fini
  */
 export function resolveSpaceAction(hasPossession) {
   return hasPossession ? 'shoot' : 'slide';
+}
+
+/**
+ * Тикает двухфазную радугу сущности: фазу сбора (подошва катит мяч назад
+ * к флик-нозе) и сам флик — ровно в контактный момент анимации (0.20 с).
+ * До флика мяч остаётся у ног носителя (владение удерживается, приклейка
+ * ведения на паузе — мячом рулит сбор); в момент флика мяч уходит по
+ * баллистике через голову соперника в точку за ним, а носитель уходит
+ * рывком вокруг соперника к точке приземления (dash).
+ * Возвращает 'gather' во время сбора, 'launched' в кадре запуска (ведение
+ * в этот кадр нужно пропустить, иначе приклейка перехватит мяч), иначе null.
+ * Экспортируется для тестов (tests/rainbow.test.mjs).
+ */
+export function tickRainbowFlick(entity, dt, ballPhysics) {
+  // Пауза приземления после флика: мяч уже в воздухе, носитель ещё стоит
+  // на опорной ноге — рывок стартует, когда мяч ушёл из-под капсулы.
+  if (entity.rainbowExit) {
+    if (entity.dribble.hasPossession) {
+      entity.rainbowExit = null; // мяч уже подобран — рывок не нужен
+    } else {
+      entity.rainbowExit.t -= dt;
+      if (entity.rainbowExit.t <= 0) {
+        entity.dashDir = entity.rainbowExit.dir;
+        entity.dashTimer = CONFIG.rainbow.exitDashTime;
+        entity.rainbowExit = null;
+      }
+    }
+    return null;
+  }
+  const rf = entity.rainbowFlick;
+  if (!rf) return null;
+  const cfg = CONFIG.rainbow;
+  if (rf.requirePossession && !entity.dribble.hasPossession) {
+    entity.rainbowFlick = null; // мяч отобрали посреди сбора — флик отменён
+    return null;
+  }
+  const st = entity.movement.state;
+  const f = st.facing;
+  const ahead = { x: Math.sin(f), z: Math.cos(f) };
+  const right = { x: -Math.cos(f), z: Math.sin(f) };
+  rf.t -= dt;
+  if (rf.t > 0) {
+    // Сбор: мяч катится назад под подошву флик-ноги — сбоку от корпуса,
+    // чтобы не упереться в капсулу носителя, — и следует за игроком.
+    const ball = ballPhysics.getPosition();
+    const lat = 0.7 * rf.spec.side; // сбоку от корпуса: подошва вне капсулы носителя (0.34+0.26)
+    const soleX = st.position.x - ahead.x * 0.45 + right.x * lat;
+    const soleZ = st.position.z - ahead.z * 0.45 + right.z * lat;
+    let sx = (soleX - ball.x) * 6;
+    let sz = (soleZ - ball.z) * 6;
+    const sl = Math.hypot(sx, sz);
+    const cap = 3.5;
+    if (sl > cap) { sx = (sx / sl) * cap; sz = (sz / sl) * cap; }
+    ballPhysics.setVelocity({
+      x: (st.velocity?.x ?? 0) - ahead.x * cfg.gatherRollSpeed + sx,
+      y: 0,
+      z: (st.velocity?.z ?? 0) - ahead.z * cfg.gatherRollSpeed + sz,
+    });
+    return 'gather';
+  }
+  // Контакт флика: баллистика через голову соперника в точку за ним,
+  // носитель уходит рывком вокруг соперника к точке приземления.
+  entity.rainbowFlick = null;
+  const ballPos = ballPhysics.getPosition();
+  let landing;
+  if (rf.spec.opp) {
+    const op = rf.spec.opp.movement.state.position;
+    let dx = op.x - ballPos.x;
+    let dz = op.z - ballPos.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    dx /= dl; dz /= dl;
+    landing = {
+      x: op.x + dx * cfg.landBeyondOpponent + right.x * rf.spec.side * cfg.landSideOffset,
+      y: CONFIG.ball.radius,
+      z: op.z + dz * cfg.landBeyondOpponent + right.z * rf.spec.side * cfg.landSideOffset,
+    };
+  } else {
+    landing = {
+      x: st.position.x + ahead.x * 3.4 + right.x * rf.spec.side * 0.7,
+      y: CONFIG.ball.radius,
+      z: st.position.z + ahead.z * 3.4 + right.z * rf.spec.side * 0.7,
+    };
+  }
+  const { velocity } = computeRainbowVelocity(
+    ballPos, landing, cfg.apexHeight, Math.abs(CONFIG.ball.gravity),
+  );
+  entity.dribble.release();
+  ballPhysics.setVelocity(velocity);
+  const dashX = ahead.x + right.x * rf.spec.side * 1.1;
+  const dashZ = ahead.z + right.z * rf.spec.side * 1.1;
+  const dashLen = Math.hypot(dashX, dashZ) || 1;
+  entity.rainbowExit = {
+    t: cfg.exitDashDelay,
+    dir: { x: dashX / dashLen, z: dashZ / dashLen },
+  };
+  return 'launched';
 }
 
 async function boot() {
@@ -170,6 +266,8 @@ async function boot() {
     entity.downTimer = 0;
     entity.dashTimer = 0;
     entity.dashDir = null;
+    entity.rainbowFlick = null; // двухфазная радуга: сбор -> флик (tickRainbowFlick)
+    entity.rainbowExit = null; // пауза приземления перед рывком после флика
     entity.holdingBall = false; // мяч в руках вратаря (апгрейд-4)
     entity.spinTimer = 0;
     entity.spinDir = 1;
@@ -251,6 +349,8 @@ async function boot() {
       entity.holdingBall = false;
       entity.downTimer = 0;
       entity.dashTimer = 0;
+      entity.rainbowFlick = null;
+      entity.rainbowExit = null;
       entity.spinTimer = 0;
       entity.rouletteTimer = 0;
       if (['shoot', 'dive', 'feint', 'rainbow', 'roulette', 'tackle', 'slide', 'stumble'].includes(entity.animator.state)) {
@@ -566,6 +666,8 @@ async function boot() {
     hero.dribble.reset();
     hero.downTimer = 0;
     hero.dashTimer = 0;
+    hero.rainbowFlick = null;
+    hero.rainbowExit = null;
     hero.holdingBall = false;
     hero.turning = false;
     hero.animator.setState('idle');
@@ -616,6 +718,11 @@ async function boot() {
       if (hero.dashDir) move = hero.dashDir;
       sprint = true;
     }
+    // Радуга-сбор: герой тормозит под опорную ногу (рывок — после флика)
+    if (hero.rainbowFlick || hero.rainbowExit) {
+      move = { x: move.x * 0.35, z: move.z * 0.35 };
+      sprint = false;
+    }
 
     // Умения по фронту кнопок: как в матче, но без соперников (мяч — для красоты)
     const facing = hero.movement.state.facing;
@@ -655,16 +762,12 @@ async function boot() {
       showcaseSide = skillSide;
       hero.animator.feint(skillSide, fakeShotPressed);
       setDash(ahead.x * 0.45 + right.x * skillSide * 1.2, ahead.z * 0.45 + right.z * skillSide * 1.2, 0.34);
-    } else if (rainbowPressed) {
+    } else if (rainbowPressed && !hero.rainbowFlick) {
       showcaseSide = skillSide;
       hero.animator.rainbow(skillSide);
-      if (hero.dribble.hasPossession) hero.dribble.release();
-      ballPhysics.setVelocity({
-        x: -ahead.x * 2.0 + right.x * skillSide * 1.2,
-        y: 5.2,
-        z: -ahead.z * 2.0 + right.z * skillSide * 1.2,
-      });
-      setDash(ahead.x * 0.75 + right.x * skillSide * 0.75, ahead.z * 0.75 + right.z * skillSide * 0.75, 0.45);
+      // Как в матче: 0.20 с мяч катится назад под подошву, флик — в контакт
+      // анимации; соперника нет — точка приземления впереди по курсу.
+      hero.rainbowFlick = { t: CONFIG.rainbow.gatherTime, spec: { opp: null, side: skillSide } };
     } else if (roulettePressed) {
       showcaseSide = skillSide;
       hero.animator.roulette(skillSide);
@@ -729,7 +832,9 @@ async function boot() {
     // pass.update — чтобы кулдаун паса не залипал в просмотре.
     hero.shot.update(dt);
     hero.pass.update(dt);
-    if (!hero.shot.isPending) hero.dribble.update(dt, moved);
+    // Радуга: сбор/флик вместо ведения (как в матче, без соперника)
+    const rainbowState = tickRainbowFlick(hero, dt, ballPhysics);
+    if (!hero.shot.isPending && !rainbowState) hero.dribble.update(dt, moved);
     ballPhysics.update(dt);
     cameraController.setTarget(moved.position.x, 0, moved.position.z);
   }
@@ -890,6 +995,11 @@ async function boot() {
           move = { x: 0, z: 0 };
           sprint = false;
         }
+        // Радуга-сбор и пауза приземления: игрок тормозит; рывок — после флика
+        if (entity.rainbowFlick || entity.rainbowExit) {
+          move = { x: move.x * 0.35, z: move.z * 0.35 };
+          sprint = false;
+        }
         const moved = entity.movement.update(dt, move, sprint);
 
         // Рулетка (апгрейд-4): разворот на 360° рисует аниматор (entity.animator.roulette),
@@ -937,11 +1047,22 @@ async function boot() {
       const ballPlayable = canActWithBall(matchState.state)
         || matchState.state === MATCH_STATES.KICKOFF;
       if (ballPlayable) {
+        // Радуга: сбор и флик тикают здесь — velocity мяча ставится до шага
+        // мира. Тик ДО выбора владельца: в кадр флика владение уже отпущено,
+        // и мяч нельзя отдать приклейке ведения в тот же кадр.
+        const rainbowLaunched = new Set();
+        for (const entity of entities) {
+          if ((entity.rainbowFlick || entity.rainbowExit)
+            && tickRainbowFlick(entity, dt, ballPhysics) === 'launched') {
+            rainbowLaunched.add(entity);
+          }
+        }
         let owner = entities.find((entity) => entity.dribble.hasPossession) ?? null;
         for (const entity of entities) {
           entity.tackle.update(dt);
           if (owner && entity !== owner) continue;
           if (entity.shot.isPending) continue; // замах удара — пауза ведения
+          if (entity.rainbowFlick || rainbowLaunched.has(entity)) continue; // сбор/флик радуги — мячом рулит tickRainbowFlick
           if (entity.holdingBall && entity.dribble.hasPossession) {
             // Мяч в руках вратаря: держим у груди, ведение не трогает мяч
             const f = entity.lastMoved.facing;
@@ -970,9 +1091,13 @@ async function boot() {
 
       // Отбор/подкат (апгрейд-3): исполнение исхода TackleController для пары
       // «отбирающий — носитель». Владение/мяч/таймеры — здесь, вероятности — в контроллере.
-      // Радуга (апгрейд-4): мяч перебрасывается через голову соперника перед
-      // носителем, носитель рывком уходит мимо него и подбирает мяч после отскока.
+      // Радуга: двухфазная. Фаза сбора (0.20 с): носитель тормозит, мяч
+      // катится назад под подошву (tickRainbowFlick в секции ведения).
+      // В контактный момент анимации мяч уходит по настоящей баллистике
+      // через голову соперника в точку за ним, носитель уходит рывком
+      // вокруг соперника к приземлению и подбирает мяч обычным захватом.
       function executeRainbow(entity) {
+        if (entity.rainbowFlick || !entity.dribble.hasPossession) return false;
         const ballPos = ballPhysics.getPosition();
         let opp = null;
         let nd = Infinity;
@@ -984,30 +1109,21 @@ async function boot() {
         if (!opp || nd > 2.2) return false;
         const f = entity.lastMoved.facing;
         const ahead = { x: Math.sin(f), z: Math.cos(f) };
+        const right = { x: -Math.cos(f), z: Math.sin(f) };
         const toOppX = opp.position.x - ballPos.x;
         const toOppZ = opp.position.z - ballPos.z;
         if (toOppX * ahead.x + toOppZ * ahead.z <= 0) return false; // соперник не впереди
-        let awayX = -toOppX;
-        let awayZ = -toOppZ;
-        const len = Math.hypot(awayX, awayZ) || 1;
-        awayX /= len; awayZ /= len;
-        entity.dribble.release();
-        ballPhysics.setVelocity({
-          x: awayX * 3.0 + ahead.x * 2.4,
-          y: 5.4,
-          z: awayZ * 3.0 + ahead.z * 2.4,
-        });
+        // Уход — в сторону от соперника: перпендикуляр от него
         let perpX = -ahead.z;
         let perpZ = ahead.x;
-        if (perpX * awayX + perpZ * awayZ < 0) { perpX = -perpX; perpZ = -perpZ; }
-        const dx = ahead.x * 0.75 + perpX * 0.75;
-        const dz = ahead.z * 0.75 + perpZ * 0.75;
-        const dl = Math.hypot(dx, dz) || 1;
-        entity.dashDir = { x: dx / dl, z: dz / dl };
-        entity.dashTimer = 0.45;
-        const rainbowRight = { x: -Math.cos(f), z: Math.sin(f) };
-        const rainbowSide = (entity.dashDir.x * rainbowRight.x + entity.dashDir.z * rainbowRight.z) >= 0 ? 1 : -1;
-        entity.animator.rainbow(rainbowSide); // анимация флика через соперника (апгрейд-4)
+        if (perpX * toOppX + perpZ * toOppZ > 0) { perpX = -perpX; perpZ = -perpZ; }
+        const side = (perpX * right.x + perpZ * right.z) >= 0 ? 1 : -1;
+        entity.rainbowFlick = {
+          t: CONFIG.rainbow.gatherTime,
+          requirePossession: true,
+          spec: { opp, side },
+        };
+        entity.animator.rainbow(side); // анимация сбора и флика (контакт — 0.20 с)
         return true;
       }
 
