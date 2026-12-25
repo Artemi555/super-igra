@@ -542,6 +542,20 @@ export class BallPhysics {
     );
   }
 
+  /**
+   * Скорость приклеенного мяча (ведение v5): линейная — заданная контроллером
+   * (скорость носителя + коррекция к точке), угловая — качение по ней
+   * (ω = (up × v) / r). Позицию не трогаем: телепорт тела солвер отвечает
+   * всплесками скорости на контактах. Звать каждый кадр владения до update(dt).
+   */
+  setGlueVelocity(vx, vz) {
+    const body = this._ballBody;
+    if (!body) return;
+    body.setLinvel({ x: vx, y: 0, z: vz }, true);
+    const r = this._cfg.radius || 0.26;
+    body.setAngvel({ x: vz / r, y: 0, z: -vx / r }, true);
+  }
+
   /** Поставить мяч на точку с нулевой скоростью (розыгрыш, тесты, предохранитель). */
   reset(position, velocity = { x: 0, y: 0, z: 0 }) {
     if (!this._ballBody) return;

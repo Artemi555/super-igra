@@ -929,7 +929,11 @@ async function boot() {
             });
             continue;
           }
-          entity.dribble.update(dt, entity.lastMoved);
+          // Ведение v5: мяч приклеен спереди; позиции остальных — чтобы точка
+          // приклеивания не лезла внутрь чужих капсул
+          entity.dribble.update(dt, entity.lastMoved, entities
+            .filter((other) => other !== entity)
+            .map((other) => ({ x: other.movement.state.position.x, z: other.movement.state.position.z })));
           if (!owner && entity.dribble.hasPossession) owner = entity;
         }
       }

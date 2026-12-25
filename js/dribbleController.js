@@ -1,33 +1,33 @@
-// dribbleController.js — ведение мяча игроком (TASK 07; модель v4 «спокойная смешанная»).
+// dribbleController.js — ведение мяча игроком (TASK 07; модель v5 «приклеенный»).
 //
-// Мяч остаётся настоящим телом Rapier из ballPhysics.js. Ведение — пружина
-// в пространстве скоростей к точке перед игроком:
+// По прямой жалобе пользователя пружинные модели v3/v4 отменены: мяч при
+// ведении ПРИКЛЕЕН спереди игрока. Пока владение живо и мяч у земли, каждый
+// кадр скорость мяча ставится равной скорости игрока плюс коррекции к точке
+// перед ним (BallPhysics.setGlueVelocity): в установившемся режиме ошибка
+// ноль — мяч ровно спереди и едет вместе с игроком, позиция при этом идёт
+// через обычную физику (телепорт солверу не нравится — проверено замерами).
+// Никакого отставания, перелётов, отскоков от ног и метаний на поворотах.
 //
-//   a = K·(точка − мяч) − C·(скорость мяча − скорость игрока),  |a| ≤ maxAccel
+// Точка: перед игроком по facing, плечо растёт со скоростью
+// (spotBase + spotPerSpeed·speed, кап spotMax): на джоге мяч у ног,
+// на спринте — отбит дальше вперёд (но по-прежнему приклеен). У бортов
+// точка не выходит в стенку. От соперников точка дополнительно
+// отодвигается на avoidRadius, чтобы приклеенный мяч не лез внутрь
+// чужой капсулы (main передаёт позиции остальных игроков третьим аргументом).
 //
-// Точка стоит перед игроком на расстоянии lead, растущем со скоростью
-// (spotBase + spotPerSpeed·speed; spotBase вне капсулы игрока — иначе мяч
-// на месте/мелком шаге бьётся о корпус у ног): на джоге мяч плотно у ног
-// и не отстаёт на разгоне, на спринте точка уходит вперёд — мяч выбивается,
-// и на резком повороте инерция уводит его шире, вплоть до потери. Сама
-// точка едет к идеальной плавно (spotSmooth), а не прыгает за facing:
-// иначе на разворотах мяч получает боковые рывки и метается. Демпфирование
-// пружины около критического — мяч не перелетает точку и обратно.
-// Никаких телепортов: только ограниченные по ускорению импульсы, мяч
-// между импульсами — честная физика v2 (качение/воздух).
-//
-// Приём: первые cushionTime секунд после захвата демпфирование скорости
-// мяча усилено (мяч не отскакивает от ноги). Неподвижный игрок — та же
-// пружина с коротким плечом: мяч спокойно стоит у точки перед ним.
+// Захват/потеря — как раньше: мяч рядом и не слишком быстрый -> владение;
+// слишком быстр/высок -> сразу потеря; далеко дольше льготного времени ->
+// потеря. Пас/удар/подкат/радуга отпускают владение (release) — мяч снова
+// свободное тело физики v2. Ловля вратаря — forceAcquire (в main мяч при
+// этом держится у груди отдельной веткой, glue не работает).
 //
 // Состояния:
 //   нет владения -> мяч рядом (acquireRadius) и не слишком быстрый -> владение
-//   владение     -> мяч далеко (loseRadius дольше льготных 0.3 с) /
-//                    слишком быстрый / высоко -> потеря
+//   владение     -> мяч слишком быстрый/высокий или далеко дольше льготы -> потеря
 
 export class DribbleController {
   /**
-   * @param {object} ballPhysics BallPhysics (Rapier): getPosition/getSpeed/getVelocity/applyVelocityChange
+   * @param {object} ballPhysics BallPhysics (Rapier): getPosition/getSpeed/getVelocity/setGlueVelocity
    * @param {object} [config] CONFIG.dribbling
    * @param {object} [callbacks] { onPossessionChange?: (owned:boolean)=>void }
    */
@@ -45,15 +45,12 @@ export class DribbleController {
       spotBase: 0.66, // плечо точки ведения на месте, м (вне контакта с капсулой 0.60 м)
       spotPerSpeed: 0.1, // рост плеча со скоростью игрока, м на (м/с)
       spotMax: 1.25,
-      spotSmooth: 9, // плечо точки едет к идеальному экспоненциально, 1/с (0 — мгновенно)
-      spotTurnRate: 7, // направление точки поворачивается не быстрее, рад/с (0 — мгновенно)
-      spotTurnStillFactor: 0.25, // на месте точка поворачивается втрое медленнее (от скорости 3 м/с — полная скорость)
-      dampCap: 0, // потолок демпфирующей составляющей ускорения, м/с² (0 — без отдельного капа)
-      springK: 16, // жёсткость пружины к точке, 1/с²
-      springC: 8.2, // демпфирование ~критическое (2·√K ≈ 8), 1/с — без перелётов точки
-      maxAccel: 18, // потолок ускорения касания, м/с² — мяч не телепортируется
-      cushionTime: 0.3, // окно амортизации приёма после захвата, с
-      cushionDampMul: 1.8, // усиление демпфирования в окне приёма
+      avoidRadius: 0.9, // точка не ближе этого к центру соперника (капсула 0.34 + мяч 0.26 + запас)
+      glueGain: 10, // коррекция скорости к точке: м/с на метр ошибки, 1/с
+      glueMaxCorr: 6, // потолок корректирующей скорости, м/с (приём/возврат к точке)
+      spotSmooth: 9, // плечо точки плавно следует за идеальным, 1/с
+      spotTurnRate: 7, // направление точки поворачивается не быстрее, рад/с
+      spotTurnStillFactor: 0.25, // на месте точка поворачивается вчетверо медленнее полной скорости
       boardSpotX: 18.8, // точка ведения у бортов целит в поле (не прижимает к стенке)
       boardSpotZ: 11.8,
       ...config,
@@ -62,11 +59,9 @@ export class DribbleController {
 
     this._possessed = false;
     this._acquireBlockTimer = 0;
-    this._cushionTimer = 0;
     this._loseTimer = 0;
-    // Плавная точка ведения в координатах игрока: направление (ahead) и плечо (lead).
-    // Сглаживаем именно их, а не мировую позицию: точка в мире отставала бы от бегущего
-    // игрока на скорость/темп и проваливалась в капсулу. _spotReady=false — заново из facing.
+    // Плавная точка в координатах игрока: направление (ahead) и плечо (lead) —
+    // точка не прыгает за facing на разворотах, мяч не срезает через игрока.
     this._aheadX = 1;
     this._aheadZ = 0;
     this._leadCur = 0;
@@ -80,7 +75,6 @@ export class DribbleController {
   /** Отпустить владение по своей воле (пас/удар): мяч свободен с этого кадра. */
   release() {
     this._setPossession(false);
-    this._cushionTimer = 0;
     this._loseTimer = 0;
     this._spotReady = false;
     // Иначе пасующий подбирает свой же пас в следующем кадре (мяч ещё в
@@ -91,7 +85,6 @@ export class DribbleController {
   reset() {
     this._setPossession(false);
     this._acquireBlockTimer = 0;
-    this._cushionTimer = 0;
     this._loseTimer = 0;
     this._spotReady = false;
   }
@@ -102,21 +95,20 @@ export class DribbleController {
    */
   forceAcquire() {
     this._setPossession(true);
-    this._cushionTimer = 0;
     this._loseTimer = 0;
     this._spotReady = false;
   }
 
   /**
    * Один шаг ведения. Вызывать КАЖДЫЙ кадр ДО BallPhysics.update(dt):
-   * импульс пружины применяется к телу, затем мир шагает с новой скоростью.
+   * приклеенная позиция/скорость ставятся телу, затем мир шагает с ними.
    * @param {number} dt
    * @param {{position:{x:number,z:number}, velocity:{x:number,z:number}, facing:number, speed:number}} player
+   * @param {Array<{x:number,z:number}>} [opponents] позиции остальных игроков (точка отодвигается от них)
    */
-  update(dt, player) {
+  update(dt, player, opponents = null) {
     if (!(dt > 0) || !player) return;
     if (this._acquireBlockTimer > 0) this._acquireBlockTimer -= dt;
-    if (this._cushionTimer > 0) this._cushionTimer -= dt;
 
     const ballPos = this._ball.getPosition();
     const dx = ballPos.x - player.position.x;
@@ -145,7 +137,6 @@ export class DribbleController {
         ballPos.y < cfg.radius + 0.6;
       if (canAcquire) {
         this._setPossession(true);
-        this._cushionTimer = cfg.cushionTime; // амортизация первого контакта
         this._loseTimer = 0;
         this._spotReady = false; // точка стартует от идеальной, без рывка из прошлой жизни
       } else {
@@ -154,11 +145,12 @@ export class DribbleController {
     }
 
     // Потеря владения: слишком быстр (удар/отскок от борда) или высоко — сразу.
-    // Далеко — с льготой: на резком манёвре мяч на миг уходит за радиус,
-    // пружина обычно возвращает его раньше, чем истечёт льгота.
-    if (ballSpeed > cfg.loseSpeed || ballPos.y > 1.6) {
+    // Порог честный к скорости самого игрока: приклеенный мяч на спринте едет
+    // с его скоростью, а солвер на контактах добавляет всплески — это не потеря.
+    // Далеко — с льготой: владение живо, пока не истечёт loseGraceTime.
+    const loseSpeedLimit = Math.max(cfg.loseSpeed, (player.speed ?? 0) + 7);
+    if (ballSpeed > loseSpeedLimit || ballPos.y > 1.6) {
       this._setPossession(false);
-      this._cushionTimer = 0;
       this._loseTimer = 0;
       return;
     }
@@ -166,7 +158,6 @@ export class DribbleController {
       this._loseTimer += dt;
       if (this._loseTimer > cfg.loseGraceTime) {
         this._setPossession(false);
-        this._cushionTimer = 0;
         this._loseTimer = 0;
         return;
       }
@@ -174,17 +165,16 @@ export class DribbleController {
       this._loseTimer = 0;
     }
 
-    // Мяч в воздухе (флик радуги, отскок) — пружина не действует, ждём земли;
+    // Мяч в воздухе (флик радуги, отскок) — не приклеиваем, ждём земли;
     // плавная точка при этом устаревает — при приземлении инициализируем заново
     if (ballPos.y >= cfg.radius + 0.45) {
       this._spotReady = false;
       return;
     }
 
-    // Идеальная точка ведения: перед игроком, плечо растёт со скоростью; у бортов
-    // точка не выходит в стенку — мяч тянет в поле, а не прижимает к борту.
-    // Реальная точка едет к идеальной плавно (spotSmooth): facing может крутануться
-    // на месте за 0.3 с, и мгновенный прыжок точки швырял мяч через игрока.
+    // Точка приклеивания: спереди игрока, плечо растёт со скоростью; направление
+    // и плечо сглажены (spotTurnRate/spotSmooth, на месте поворот медленнее) —
+    // на развороте точка обтекает игрока по дуге, мяч не срезает через него.
     const speed = player.speed ?? Math.hypot(player.velocity?.x ?? 0, player.velocity?.z ?? 0);
     const lead = Math.min(cfg.spotMax, cfg.spotBase + cfg.spotPerSpeed * speed);
     const idealAheadX = Math.sin(player.facing);
@@ -195,16 +185,12 @@ export class DribbleController {
       this._leadCur = lead;
       this._spotReady = true;
     } else {
-      // Направление точки поворачивается к взгляду игрока с ограниченной скоростью:
-      // на развороте точка «обтекает» игрока по дуге, а не прыгает через него.
       if (cfg.spotTurnRate > 0) {
         const curAng = Math.atan2(this._aheadX, this._aheadZ);
         const idealAng = Math.atan2(idealAheadX, idealAheadZ);
         let diff = idealAng - curAng;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        // Стоя/на месте корпус может разворачиваться на месте — точка при этом
-        // почти не ходит за facing (мяч остаётся при ноге), в движении — полная скорость.
         const still = cfg.spotTurnStillFactor ?? 0;
         const speedFactor = still + (1 - still) * Math.min(1, speed / 3);
         const maxStep = cfg.spotTurnRate * speedFactor * dt;
@@ -216,7 +202,6 @@ export class DribbleController {
         this._aheadX = idealAheadX;
         this._aheadZ = idealAheadZ;
       }
-      // Плечо плавно следует за идеальным (растёт/садится со скоростью без рывков)
       if (cfg.spotSmooth > 0) {
         this._leadCur += (lead - this._leadCur) * (1 - Math.exp(-cfg.spotSmooth * dt));
       } else {
@@ -225,34 +210,75 @@ export class DribbleController {
     }
     let spotX = player.position.x + this._aheadX * this._leadCur;
     let spotZ = player.position.z + this._aheadZ * this._leadCur;
+
+    // Отодвинуть точку от соперников: приклеенный мяч не должен оказываться
+    // внутри чужой капсулы (иначе физика будет вышвыривать его каждый кадр)
+    if (opponents) {
+      for (const other of opponents) {
+        const ox = spotX - other.x;
+        const oz = spotZ - other.z;
+        const od = Math.hypot(ox, oz);
+        if (od < cfg.avoidRadius) {
+          if (od > 1e-4) {
+            spotX = other.x + (ox / od) * cfg.avoidRadius;
+            spotZ = other.z + (oz / od) * cfg.avoidRadius;
+          } else {
+            spotX = other.x + cfg.avoidRadius;
+            spotZ = other.z;
+          }
+        }
+      }
+    }
+
     spotX = Math.max(-cfg.boardSpotX, Math.min(cfg.boardSpotX, spotX));
     spotZ = Math.max(-cfg.boardSpotZ, Math.min(cfg.boardSpotZ, spotZ));
 
-    // Пружина в скоростях: тянет мяч к точке, демпфирует относительно
-    // скорости игрока (на разгоне мяч догоняет точку, на торможении —
-    // не уносится далеко вперёд). В окне приёма демпфирование усилено.
-    const ballVel = this._ball.getVelocity();
-    const pvX = player.velocity?.x ?? 0;
-    const pvZ = player.velocity?.z ?? 0;
-    const damp = cfg.springC * (this._cushionTimer > 0 ? cfg.cushionDampMul : 1);
-    let dampX = -damp * (ballVel.x - pvX);
-    let dampZ = -damp * (ballVel.z - pvZ);
-    if (cfg.dampCap > 0) {
-      const dampLen = Math.hypot(dampX, dampZ);
-      if (dampLen > cfg.dampCap) {
-        dampX *= cfg.dampCap / dampLen;
-        dampZ *= cfg.dampCap / dampLen;
+    // У стены зажатая точка может оказаться за игроком/внутри его капсулы —
+    // игрок наезжает на приклеенный мяч, и солвер выстреливает его. Держим
+    // точку не ближе контакта от центра игрока: впереди — вдоль взгляда,
+    // у стены — сбоку в сторону поля.
+    {
+      const minDist = cfg.radius + 0.4; // 0.66: капсула 0.34 + мяч 0.26 + запас
+      const dx = spotX - player.position.x;
+      const dz = spotZ - player.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < minDist) {
+        const aheadX = Math.sin(player.facing);
+        const aheadZ = Math.cos(player.facing);
+        if (dist > 1e-4 && dx * aheadX + dz * aheadZ > 0) {
+          spotX = player.position.x + (dx / dist) * minDist;
+          spotZ = player.position.z + (dz / dist) * minDist;
+        } else {
+          const rightX = -Math.cos(player.facing);
+          const rightZ = Math.sin(player.facing);
+          const candA = { x: player.position.x + rightX * minDist, z: player.position.z + rightZ * minDist };
+          const candB = { x: player.position.x - rightX * minDist, z: player.position.z - rightZ * minDist };
+          const toCenter = (c) => Math.hypot(c.x, c.z);
+          const chosen = toCenter(candA) <= toCenter(candB) ? candA : candB;
+          spotX = chosen.x;
+          spotZ = chosen.z;
+        }
+        spotX = Math.max(-cfg.boardSpotX, Math.min(cfg.boardSpotX, spotX));
+        spotZ = Math.max(-cfg.boardSpotZ, Math.min(cfg.boardSpotZ, spotZ));
       }
     }
-    let accX = cfg.springK * (spotX - ballPos.x) + dampX;
-    let accZ = cfg.springK * (spotZ - ballPos.z) + dampZ;
-    const accLen = Math.hypot(accX, accZ);
-    const maxAcc = cfg.maxAccel;
-    if (accLen > maxAcc) {
-      accX *= maxAcc / accLen;
-      accZ *= maxAcc / accLen;
+
+    // Приклеить: скорость мяча = скорость игрока + коррекция к точке
+    // (усиление glueGain, потолок glueMaxCorr). На точке мяч едет ровно
+    // со скоростью игрока; после приёма/толчка коррекция возвращает его
+    // спереди за доли секунды. Позицию не телепортируем (см. шапку), а
+    // скорость ставим сразу: плавная доводка на развороте срезала путь
+    // мяча через игрока — солвер выстреливал его (проверено замерами).
+    const pvX = player.velocity?.x ?? 0;
+    const pvZ = player.velocity?.z ?? 0;
+    let corrX = (spotX - ballPos.x) * cfg.glueGain;
+    let corrZ = (spotZ - ballPos.z) * cfg.glueGain;
+    const corrLen = Math.hypot(corrX, corrZ);
+    if (corrLen > cfg.glueMaxCorr) {
+      corrX *= cfg.glueMaxCorr / corrLen;
+      corrZ *= cfg.glueMaxCorr / corrLen;
     }
-    this._ball.applyVelocityChange({ x: accX * dt, y: 0, z: accZ * dt });
+    this._ball.setGlueVelocity?.(pvX + corrX, pvZ + corrZ);
   }
 
   _setPossession(owned) {
