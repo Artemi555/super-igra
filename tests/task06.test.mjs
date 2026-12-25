@@ -157,7 +157,7 @@ describe('TASK 06 — борды и ворота', () => {
   });
 
   it('мяч не проходит сквозь стойку ворот', () => {
-    physics.reset({ x: 16, y: CONFIG.ball.radius, z: 2.2 });
+    physics.reset({ x: CONFIG.pitch.length / 2 - 4, y: CONFIG.ball.radius, z: 2.2 });
     const dir = { x: 4, z: 0.8 };
     const len = Math.hypot(dir.x, dir.z);
     physics.setVelocity({ x: (dir.x / len) * 8, y: 0, z: (dir.z / len) * 8 });
@@ -167,16 +167,16 @@ describe('TASK 06 — борды и ворота', () => {
       physics.update(1 / 60);
       maxX = Math.max(maxX, physics.getPosition().x);
     }
-    assert.ok(maxX < 20.4, `махнул сквозь стойку: maxX=${maxX}`);
+    assert.ok(maxX < CONFIG.pitch.length / 2 + 0.4, `махнул сквозь стойку: maxX=${maxX}`);
   });
 
   it('мяч залетает в ворота и гаснет в сетке, не проходя её насквозь', () => {
-    physics.reset({ x: 15, y: CONFIG.ball.radius, z: 0 });
+    physics.reset({ x: CONFIG.pitch.length / 2 - 4, y: CONFIG.ball.radius, z: 0 });
     physics.setVelocity({ x: 8, y: 0, z: 0 });
     simulate(1.8);
     const pos = physics.getPosition();
     assert.ok(pos.x > CONFIG.pitch.length / 2, `пересёк линию ворот: x=${pos.x}`);
-    assert.ok(pos.x < 21.4, `остановился в сетке: x=${pos.x}`);
+    assert.ok(pos.x < CONFIG.pitch.length / 2 + CONFIG.pitch.goalDepth + 0.1, `остановился в сетке: x=${pos.x}`);
     assert.ok(pos.y < CONFIG.pitch.goalHeight, 'мяч ниже перекладины');
     assert.ok(physics.getSpeed() < 2.5, `скорость после сетки ${physics.getSpeed()}`);
   });

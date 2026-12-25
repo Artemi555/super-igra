@@ -33,14 +33,14 @@ const GK_CFG = {
   halfWidth: CONFIG.pitch.width / 2,
 };
 
-const keeperState = (x = -18.5, z = 0) => ({ position: { x, z } });
+const keeperState = (x = -(GK_CFG.goalLineX - 1.5), z = 0) => ({ position: { x, z } });
 const ball = (x, y, z, vx = 0, vy = 0, vz = 0) => ({
   position: { x, y, z }, velocity: { x: vx, y: vy, z: vz },
 });
 
 describe('TASK 15 — прогноз пересечения линии ворот', () => {
   it('считает время, точку по Z и высоту прилёта', () => {
-    const cross = predictBallCrossing(ball(-15, 2, 2, -10, 1, -2), 1, GK_CFG);
+    const cross = predictBallCrossing(ball(-(GK_CFG.goalLineX - 5), 2, 2, -10, 1, -2), 1, GK_CFG);
     assert.ok(Math.abs(cross.tGoal - 0.5) < 1e-9);
     assert.ok(Math.abs(cross.zCross - 1) < 1e-9);
     assert.ok(Math.abs(cross.yCross - (2 + 0.5 - 0.5 * 9.81 * 0.25)) < 1e-9);
@@ -59,10 +59,10 @@ describe('TASK 15 — позиционирование и реакция', () =>
   it('мяч далеко: у линии ворот со смещением за мячом; близко — выходит навстречу', () => {
     const far = computeGoalkeeperTarget(keeperState(), ball(0, 1, 4), GK_CFG, 'home');
     assert.equal(far.mode, 'position');
-    assert.ok(Math.abs(far.target.x - (-20 + GK_CFG.stepOutBase)) < 0.01);
+    assert.ok(Math.abs(far.target.x - (-GK_CFG.goalLineX + GK_CFG.stepOutBase)) < 0.01);
     assert.ok(Math.abs(far.target.z - 4 * GK_CFG.ballZFactorFar) < 0.01);
 
-    const close = computeGoalkeeperTarget(keeperState(), ball(-14, 1, -3), GK_CFG, 'home');
+    const close = computeGoalkeeperTarget(keeperState(), ball(-(GK_CFG.goalLineX - 6), 1, -3), GK_CFG, 'home');
     assert.equal(close.mode, 'position');
     assert.ok(close.target.x > far.target.x, 'вышел из ворот навстречу близкому мячу');
     assert.ok(close.target.z < -1.5, 'сместился за мячом по Z сильнее');
@@ -70,7 +70,7 @@ describe('TASK 15 — позиционирование и реакция', () =>
 
   it('удар в створ рядом с вратарём — react в точку пересечения', () => {
     const { target, mode } = computeGoalkeeperTarget(
-      keeperState(), ball(-13, 1.2, 0.4, -16, 1, 0.3), GK_CFG, 'home',
+      keeperState(), ball(-(GK_CFG.goalLineX - 7), 1.2, 0.4, -16, 1, 0.3), GK_CFG, 'home',
     );
     assert.equal(mode, 'react');
     assert.ok(Math.abs(target.z - (0.4 + 0.3 * (7 / 16))) < 0.05, `z=${target.z}`);
@@ -78,7 +78,7 @@ describe('TASK 15 — позиционирование и реакция', () =>
 
   it('удар в дальнюю часть створа близко по времени — dive', () => {
     const { target, mode } = computeGoalkeeperTarget(
-      keeperState(), ball(-15, 1, 2.5, -20, 0.5, 0), GK_CFG, 'home',
+      keeperState(), ball(-(GK_CFG.goalLineX - 5), 1, 2.5, -20, 0.5, 0), GK_CFG, 'home',
     );
     assert.equal(mode, 'dive');
     assert.ok(Math.abs(target.z - 2.5) < 0.01);
@@ -96,8 +96,8 @@ describe('TASK 15 — позиционирование и реакция', () =>
     let dives = 0;
     for (let i = 0; i < 30; i++) {
       const input = ai.update(keeperState(), {
-        ballPosition: ball(-15, 1, 2.5).position,
-        ballVelocity: ball(-15, 1, 2.5, -20, 0.5, 0).velocity,
+        ballPosition: ball(-(GK_CFG.goalLineX - 5), 1, 2.5).position,
+        ballVelocity: ball(-(GK_CFG.goalLineX - 5), 1, 2.5, -20, 0.5, 0).velocity,
         dt: 1 / 60,
       });
       if (input.action?.type === 'dive') dives++;
@@ -106,16 +106,16 @@ describe('TASK 15 — позиционирование и реакция', () =>
 
     const catchAi = new GoalkeeperAI({ team: 'home' }, GK_CFG);
     const slow = catchAi.update(keeperState(), {
-      ballPosition: ball(-17.6, 0.8, 0.2).position,
-      ballVelocity: ball(-17.6, 0.8, 0.2, -8, 0, 0).velocity,
+      ballPosition: ball(-(GK_CFG.goalLineX - 2.4), 0.8, 0.2).position,
+      ballVelocity: ball(-(GK_CFG.goalLineX - 2.4), 0.8, 0.2, -8, 0, 0).velocity,
       dt: 1 / 60,
     });
     assert.equal(slow.action?.type, 'catch');
 
     const fastAi = new GoalkeeperAI({ team: 'home' }, GK_CFG);
     const fast = fastAi.update(keeperState(), {
-      ballPosition: ball(-17.4, 0.8, 0).position,
-      ballVelocity: ball(-17.4, 0.8, 0, -19, 0, 0).velocity,
+      ballPosition: ball(-(GK_CFG.goalLineX - 2.6), 0.8, 0).position,
+      ballVelocity: ball(-(GK_CFG.goalLineX - 2.6), 0.8, 0, -19, 0, 0).velocity,
       dt: 1 / 60,
     });
     assert.notEqual(fast.action?.type, 'catch');
@@ -190,7 +190,7 @@ describe('TASK 15 — интеграция: вратарь против удар
     const movement = new PlayerMovement({
       halfLength: dims.halfLength,
       halfWidth: dims.halfWidth,
-      tuning: { ...CONFIG.movement, startPosition: { x: -18.5, z: 0 }, startFacing: Math.PI / 2 },
+      tuning: { ...CONFIG.movement, startPosition: { x: -(GK_CFG.goalLineX - 1.5), z: 0 }, startFacing: Math.PI / 2 },
     });
     const joints = {};
     for (const name of [...POSE_JOINTS, 'root']) {
@@ -202,17 +202,17 @@ describe('TASK 15 — интеграция: вратарь против удар
       joints,
       animator: new AnimationController(joints),
       dribble: new DribbleController(physics, { ...CONFIG.dribbling, radius: CONFIG.ball.radius }),
-      ai: new GoalkeeperAI({ team: 'home', home: { x: -18.5, z: 0 } }, GK_CFG),
+      ai: new GoalkeeperAI({ team: 'home', home: { x: -(GK_CFG.goalLineX - 1.5), z: 0 } }, GK_CFG),
       lastMoved: null,
     };
   }
 
   function resetKeeper(k) {
-    k.movement.state.position = { x: -18.5, z: 0 };
+    k.movement.state.position = { x: -(GK_CFG.goalLineX - 1.5), z: 0 };
     k.movement.state.velocity = { x: 0, z: 0 };
     k.movement.state.facing = Math.PI / 2;
     k.dribble.reset();
-    physics.setPlayerPose(-18.5, 0, 0);
+    physics.setPlayerPose(-(GK_CFG.goalLineX - 1.5), 0, 0);
     physics.update(1 / 60);
   }
 
@@ -278,7 +278,7 @@ describe('TASK 15 — интеграция: вратарь против удар
   it('умеренный удар вратарь ловит: мяч у него, скорость погашена', () => {
     const k = makeKeeper();
     resetKeeper(k);
-    physics.reset({ x: -11, y: 0.7, z: 0.3 }, { x: -9, y: 0.3, z: 0 });
+    physics.reset({ x: -(GK_CFG.goalLineX - 9), y: 0.7, z: 0.3 }, { x: -9, y: 0.3, z: 0 });
 
     let sawPossession = false;
     for (let i = 0; i < 150; i++) {
@@ -292,7 +292,7 @@ describe('TASK 15 — интеграция: вратарь против удар
   it('сильный удар в дальний угол не достаёт даже броском — гол возможен', () => {
     const k = makeKeeper();
     resetKeeper(k);
-    physics.reset({ x: -14, y: 1.2, z: 2.4 }, { x: -22, y: 0.6, z: 0 });
+    physics.reset({ x: -(GK_CFG.goalLineX - 6), y: 1.2, z: 2.4 }, { x: -22, y: 0.6, z: 0 });
 
     let sawDive = false;
     let goal = false;

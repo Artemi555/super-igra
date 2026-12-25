@@ -26,7 +26,7 @@ const {
 } = await import('../js/matchState.js');
 
 const S = MATCH_STATES;
-const CFG = { goalLineX: 20, goalWidth: 6, goalHeight: 2.2 };
+const CFG = { goalLineX: CONFIG.pitch.length / 2, goalWidth: CONFIG.pitch.goalWidth, goalHeight: CONFIG.pitch.goalHeight };
 
 function makeMachine(callbacks = {}) {
   return new MatchState(CFG, callbacks);
@@ -43,23 +43,23 @@ function toInPlay(ms) {
 
 describe('TASK 16 — фиксация гола (detectGoal)', () => {
   it('пересечение восточной линии в створе — гол домашних; западной — гостей', () => {
-    const east = detectGoal({ x: 19.5, y: 0.9, z: 0.5 }, { x: 20.4, y: 0.9, z: 0.6 }, CFG);
+    const east = detectGoal({ x: 27.5, y: 0.9, z: 0.5 }, { x: 28.4, y: 0.9, z: 0.6 }, CFG);
     assert.equal(east.team, 'home');
-    const west = detectGoal({ x: -19.5, y: 0.9, z: -1 }, { x: -20.4, y: 0.9, z: -1.2 }, CFG);
+    const west = detectGoal({ x: -27.5, y: 0.9, z: -1 }, { x: -28.4, y: 0.9, z: -1.2 }, CFG);
     assert.equal(west.team, 'away');
   });
 
   it('мимо стоек и над перекладиной — не гол', () => {
-    assert.equal(detectGoal({ x: 19.5, y: 0.9, z: 3.4 }, { x: 20.4, y: 0.9, z: 3.4 }, CFG), null);
-    assert.equal(detectGoal({ x: 19.5, y: 2.6, z: 0 }, { x: 20.4, y: 2.6, z: 0 }, CFG), null);
+    assert.equal(detectGoal({ x: 27.5, y: 0.9, z: 3.4 }, { x: 28.4, y: 0.9, z: 3.4 }, CFG), null);
+    assert.equal(detectGoal({ x: 27.5, y: 2.6, z: 0 }, { x: 28.4, y: 2.6, z: 0 }, CFG), null);
     // мяч ещё не пересёк линию
-    assert.equal(detectGoal({ x: 18, y: 0.9, z: 0 }, { x: 19.5, y: 0.9, z: 0 }, CFG), null);
+    assert.equal(detectGoal({ x: 26, y: 0.9, z: 0 }, { x: 27.5, y: 0.9, z: 0 }, CFG), null);
   });
 
   it('точка пересечения интерполируется: край створа у стойки считается честно', () => {
     // уходит с z=2.8 на z=3.0 ровно на линии — центр на грани створа: не гол
-    assert.equal(detectGoal({ x: 19.5, y: 0.9, z: 2.8 }, { x: 20.5, y: 0.9, z: 3.2 }, CFG), null);
-    const inside = detectGoal({ x: 19.5, y: 0.9, z: 2.6 }, { x: 20.5, y: 0.9, z: 3.0 }, CFG);
+    assert.equal(detectGoal({ x: 27.5, y: 0.9, z: 2.8 }, { x: 28.5, y: 0.9, z: 3.2 }, CFG), null);
+    const inside = detectGoal({ x: 27.5, y: 0.9, z: 2.6 }, { x: 28.5, y: 0.9, z: 3.0 }, CFG);
     assert.equal(inside.team, 'home');
   });
 });
@@ -87,8 +87,8 @@ describe('TASK 16 — поток состояний', () => {
       onStateChange: (next) => seen.push(next),
     });
     toInPlay(ms);
-    ms.update(1 / 60, { ballPosition: { x: 19, y: 0.9, z: 0 } });
-    ms.update(1 / 60, { ballPosition: { x: 20.3, y: 0.9, z: 0.2 } });
+    ms.update(1 / 60, { ballPosition: { x: 27, y: 0.9, z: 0 } });
+    ms.update(1 / 60, { ballPosition: { x: 28.3, y: 0.9, z: 0.2 } });
     assert.equal(ms.state, S.GOAL);
     assert.deepEqual(goals, ['home']);
 
@@ -103,11 +103,11 @@ describe('TASK 16 — поток состояний', () => {
     const goals = [];
     const ms = makeMachine({ onGoal: (team) => goals.push(team) });
     toInPlay(ms);
-    ms.update(1 / 60, { ballPosition: { x: 19, y: 0.9, z: 0 } });
-    ms.update(1 / 60, { ballPosition: { x: 20.3, y: 0.9, z: 0 } });
+    ms.update(1 / 60, { ballPosition: { x: 27, y: 0.9, z: 0 } });
+    ms.update(1 / 60, { ballPosition: { x: 28.3, y: 0.9, z: 0 } });
     assert.equal(ms.state, S.GOAL);
-    ms.update(1 / 60, { ballPosition: { x: 19, y: 0.9, z: 0 } }); // откатился назад (уже Goal)
-    ms.update(1 / 60, { ballPosition: { x: 20.3, y: 0.9, z: 0 } }); // снова пересёк — не второй гол
+    ms.update(1 / 60, { ballPosition: { x: 27, y: 0.9, z: 0 } }); // откатился назад (уже Goal)
+    ms.update(1 / 60, { ballPosition: { x: 28.3, y: 0.9, z: 0 } }); // снова пересёк — не второй гол
     assert.deepEqual(goals, ['home']);
   });
 
@@ -122,8 +122,8 @@ describe('TASK 16 — поток состояний', () => {
     assert.equal(ms.state, S.IN_PLAY);
 
     // пауза во время Goal возвращается именно в Goal
-    ms.update(1 / 60, { ballPosition: { x: 19, y: 0.9, z: 0 } });
-    ms.update(1 / 60, { ballPosition: { x: 20.3, y: 0.9, z: 0 } });
+    ms.update(1 / 60, { ballPosition: { x: 27, y: 0.9, z: 0 } });
+    ms.update(1 / 60, { ballPosition: { x: 28.3, y: 0.9, z: 0 } });
     assert.equal(ms.state, S.GOAL);
     ms.pause();
     ms.resume();

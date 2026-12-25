@@ -1,13 +1,16 @@
 // roster.js — составы и начальная расстановка команд 5×5 (TASK 11).
 //
 // Чистые данные без Three.js/DOM: main.js по построенным здесь определениям
-// создаёт модели, движение, ИИ и капсулы футболистов. Расстановка — под
-// поле 40×26 м (CONFIG.pitch): вратарь + 2 защитника + полузащитник + форвард.
+// создаёт модели, движение, ИИ и капсулы футболистов. Расстановка задана
+// ДОЛЯМИ поля (CONFIG.pitch): вратарь + 2 защитника + полузащитник +
+// форвард — при изменении размера поля формация масштабируется сама.
 // Домашние атакуют восточные ворота (+X), гости — западные (−X): ворота
 // соперника для удара определяет getAttackGoalSide().
 //
 // Роли (gk/def/mid/fwd) раздаёт будущий ИИ Этапа 3 (TASK 12–15) — здесь они
 // часть интерфейса футболиста, а не поведение.
+
+import { CONFIG } from './config.js';
 
 export const HOME_KIT = Object.freeze({
   shirt: '#ff2e88',
@@ -42,6 +45,10 @@ const HAIR_COLORS = ['#2b1c12', '#101010', '#3a2410', '#6e5636', '#1c1c26', '#4a
  *   home:{x:number,z:number},facing:number}>}
  */
 export function buildRoster() {
+  // Позиции — доли полуполя/полуширины (при поле 56×36: GK ±25.9, DEF ±15.4/±6.9,
+  // FW ±1.4/±8.3, полузащитники ∓4.9 — зеркальные пары).
+  const HL = CONFIG.pitch.length / 2;
+  const HW = CONFIG.pitch.width / 2;
   let seq = 0;
   const defs = [];
   const add = (def) => {
@@ -57,47 +64,47 @@ export function buildRoster() {
   // ── Домашние (форма розовая, атака на восток) ──
   add({
     id: 'hero', name: 'Hero', team: 'home', role: 'mid', number: 10,
-    kit: HOME_KIT, start: { x: -3.5, z: 0 }, facing: FACING_EAST,
+    kit: HOME_KIT, start: { x: -0.175 * HL, z: 0 }, facing: FACING_EAST,
   });
   add({
     id: 'home-gk', name: 'Home GK', team: 'home', role: 'gk', number: 1,
-    kit: HOME_KIT, start: { x: -18.5, z: 0 }, facing: FACING_EAST,
+    kit: HOME_KIT, start: { x: -0.925 * HL, z: 0 }, facing: FACING_EAST,
   });
   add({
     id: 'home-def-4', name: 'Home DF4', team: 'home', role: 'def', number: 4,
-    kit: HOME_KIT, start: { x: -11, z: -5 }, facing: FACING_EAST,
+    kit: HOME_KIT, start: { x: -0.55 * HL, z: -0.385 * HW }, facing: FACING_EAST,
   });
   add({
     id: 'home-def-5', name: 'Home DF5', team: 'home', role: 'def', number: 5,
-    kit: HOME_KIT, start: { x: -11, z: 5 }, facing: FACING_EAST,
+    kit: HOME_KIT, start: { x: -0.55 * HL, z: 0.385 * HW }, facing: FACING_EAST,
   });
   add({
     id: 'home-fw-9', name: 'Home FW9', team: 'home', role: 'fwd', number: 9,
-    kit: HOME_KIT, start: { x: 1, z: -6 }, facing: FACING_EAST,
+    kit: HOME_KIT, start: { x: 0.05 * HL, z: -0.462 * HW }, facing: FACING_EAST,
   });
 
   // ── Гости (форма фиолетовая — визуально отличима, атака на запад) ──
   add({
     id: 'away-gk', name: 'Away GK', team: 'away', role: 'gk', number: 1,
-    kit: AWAY_KIT, start: { x: 18.5, z: 0 }, facing: FACING_WEST,
+    kit: AWAY_KIT, start: { x: 0.925 * HL, z: 0 }, facing: FACING_WEST,
   });
   add({
     id: 'away-def-4', name: 'Away DF4', team: 'away', role: 'def', number: 4,
-    kit: AWAY_KIT, start: { x: 11, z: 5 }, facing: FACING_WEST,
+    kit: AWAY_KIT, start: { x: 0.55 * HL, z: 0.385 * HW }, facing: FACING_WEST,
   });
   add({
     id: 'away-def-5', name: 'Away DF5', team: 'away', role: 'def', number: 5,
-    kit: AWAY_KIT, start: { x: 11, z: -5 }, facing: FACING_WEST,
+    kit: AWAY_KIT, start: { x: 0.55 * HL, z: -0.385 * HW }, facing: FACING_WEST,
   });
   add({
     id: 'away-mid-10', name: 'Away MF10', team: 'away', role: 'mid', number: 10,
-    // Зеркало героя (-1.5, 0) -> (1.5, 0): раньше гостевой полузащитник стоял
-    // на 6 м глубже и гости системно проигрывали центр (апгрейд баланса).
-    kit: AWAY_KIT, start: { x: 3.5, z: 0 }, facing: FACING_WEST,
+    // Зеркало героя: раньше гостевой полузащитник стоял глубже и гости
+    // системно проигрывали центр (апгрейд баланса).
+    kit: AWAY_KIT, start: { x: 0.175 * HL, z: 0 }, facing: FACING_WEST,
   });
   add({
     id: 'away-fw-9', name: 'Away FW9', team: 'away', role: 'fwd', number: 9,
-    kit: AWAY_KIT, start: { x: -1, z: 6 }, facing: FACING_WEST,
+    kit: AWAY_KIT, start: { x: -0.05 * HL, z: 0.462 * HW }, facing: FACING_WEST,
   });
 
   return defs;

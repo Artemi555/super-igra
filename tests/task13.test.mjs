@@ -41,14 +41,14 @@ const ballAt = (x, z) => ({ position: { x, z } });
 
 describe('TASK 13 — решения носителя: удар', () => {
   it('в радиусе от ворот и не слишком широко — удар', () => {
-    const decision = decideCarrierAction(carrier, ballAt(12.5, 0), [carrier, mateFwd], [], AI_CFG);
+    const decision = decideCarrierAction(carrier, ballAt(AI_CFG.goalLineX - 7.5, 0), [carrier, mateFwd], [], AI_CFG);
     assert.equal(decision.action, 'shoot');
   });
 
   it('далеко или у бровки — не удар', () => {
     const far = decideCarrierAction(carrier, ballAt(5, 0), [carrier, mateFwd], [], AI_CFG);
     assert.notEqual(far.action, 'shoot');
-    const wide = decideCarrierAction(carrier, ballAt(12.5, 10), [carrier, mateFwd], [], AI_CFG);
+    const wide = decideCarrierAction(carrier, ballAt(AI_CFG.goalLineX - 7.5, 10), [carrier, mateFwd], [], AI_CFG);
     assert.notEqual(wide.action, 'shoot');
   });
 });
@@ -109,17 +109,17 @@ describe('TASK 13 — поддержка и открывания', () => {
   it('решения носителя принимаются по таймеру, а не каждый кадр', () => {
     const ai = new PlayerAI({ home: { x: 0, z: 0 }, role: 'mid', team: 'home', id: 'a' }, AI_CFG);
     const context = {
-      ballPosition: { x: 12.5, z: 0 },
+      ballPosition: { x: AI_CFG.goalLineX - 7.5, z: 0 },
       ballVelocity: { x: 0, z: 0 },
       ballOwnerTeam: 'home',
       ballOwnerId: 'a',
-      teammates: [{ id: 'a', role: 'mid', position: { x: 12, z: 0 } }],
+      teammates: [{ id: 'a', role: 'mid', position: { x: AI_CFG.goalLineX - 8, z: 0 } }],
       opponents: [],
       dt: 1 / 60,
     };
     let shots = 0;
     for (let i = 0; i < 80; i++) {
-      const input = ai.update({ position: { x: 12, z: 0 } }, context);
+      const input = ai.update({ position: { x: AI_CFG.goalLineX - 8, z: 0 } }, context);
       if (input.action?.action === 'shoot') shots++;
     }
     assert.equal(shots, 1, 'за 1.3 с ровно одно решение об ударе');
@@ -323,9 +323,9 @@ describe('TASK 13 — интеграция: гости атакуют по-на�
 
   it('носитель гостей в радиусе удара принимает решение и бьёт по воротам', () => {
     const world = makeWorld();
-    place(world, 'away-mid-10', -12, 0, WEST);
+    place(world, 'away-mid-10', -(CONFIG.pitch.length / 2 - 8), 0, WEST);
     physics.update(1 / 60);
-    physics.reset({ x: -12.9, y: CONFIG.ball.radius, z: 0 });
+    physics.reset({ x: -(CONFIG.pitch.length / 2 - 7.1), y: CONFIG.ball.radius, z: 0 });
 
     let minVelX = Infinity;
     for (let i = 0; i < 120; i++) {

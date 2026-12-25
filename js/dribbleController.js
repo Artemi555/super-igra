@@ -60,8 +60,8 @@ export class DribbleController {
       spotSmooth: 0, // 0 = плечо точки мгновенно за скоростью игрока (без отставания)
       spotTurnRate: 0, // 0 = направление точки мгновенно за facing (без отставания на развороте)
       spotTurnStillFactor: 0, // не используется при spotTurnRate=0
-      boardSpotX: 18.8, // точка ведения у бортов целит в поле (не прижимает к стенке)
-      boardSpotZ: 11.8,
+      boardSpotX: 26.8, // полполя 28 минус 1.2 (CONFIG.dribbling): точка у бортов целит в поле
+      boardSpotZ: 16.8, // полширины 18 минус 1.2
       ...config,
     };
     this._onPossessionChange = callbacks.onPossessionChange ?? null;

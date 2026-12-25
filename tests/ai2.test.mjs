@@ -67,11 +67,12 @@ describe('апгрейд-2 ИИ — решения носителя по рол�
   const ballAt = (x, z) => ({ position: { x, z } });
 
   it('защитник с 10 м не бьёт, форвард с той же точки бьёт', () => {
-    const def = carrier('def');
-    const fwd = carrier('fwd');
-    assert.notEqual(decideCarrierAction(def, ballAt(10, 0), [def], [], AI_CFG).action, 'shoot',
+    // 10 м от линии ворот: было x=10 при поле 40, теперь линия на 28
+    const def = carrier('def', AI_CFG.goalLineX - 10);
+    const fwd = carrier('fwd', AI_CFG.goalLineX - 10);
+    assert.notEqual(decideCarrierAction(def, ballAt(AI_CFG.goalLineX - 10, 0), [def], [], AI_CFG).action, 'shoot',
       'защитник: радиус удара укорочен ролью');
-    assert.equal(decideCarrierAction(fwd, ballAt(10, 0), [fwd], [], AI_CFG).action, 'shoot',
+    assert.equal(decideCarrierAction(fwd, ballAt(AI_CFG.goalLineX - 10, 0), [fwd], [], AI_CFG).action, 'shoot',
       'форвард: радиус удара длиннее');
   });
 
@@ -81,13 +82,13 @@ describe('апгрейд-2 ИИ — решения носителя по рол�
     const orig = Math.random;
     try {
       Math.random = () => 0.99;
-      const fwd = carrier('fwd', 12, 0);
-      const blocker = [{ position: { x: 16.5, z: 0 } }]; // ровно на линии к воротам
-      assert.notEqual(decideCarrierAction(fwd, ballAt(12, 0), [fwd], blocker, AI_CFG).action, 'shoot',
+      const fwd = carrier('fwd', AI_CFG.goalLineX - 8, 0);
+      const blocker = [{ position: { x: AI_CFG.goalLineX - 3.5, z: 0 } }]; // ровно на линии к воротам
+      assert.notEqual(decideCarrierAction(fwd, ballAt(AI_CFG.goalLineX - 8, 0), [fwd], blocker, AI_CFG).action, 'shoot',
         'защитник в линии удара с дистанции — отложили удар');
 
-      const tight = [{ position: { x: 12.8, z: 0.6 } }]; // соперник впритык к носителю
-      assert.equal(decideCarrierAction(fwd, ballAt(12, 0), [fwd], tight, AI_CFG).action, 'shoot',
+      const tight = [{ position: { x: AI_CFG.goalLineX - 7.2, z: 0.6 } }]; // соперник впритык к носителю
+      assert.equal(decideCarrierAction(fwd, ballAt(AI_CFG.goalLineX - 8, 0), [fwd], tight, AI_CFG).action, 'shoot',
         'прессинг вплотную — бьём, пока мяч не отобрали');
     } finally {
       Math.random = orig;
@@ -98,7 +99,7 @@ describe('апгрейд-2 ИИ — решения носителя по рол�
 describe('апгрейд-2 ИИ — забегание форварда в глубину', () => {
   it('носитель в финальной трети: дальний форвард уходит к дальней штанге', () => {
     const fwd = { id: 'f', role: 'fwd', team: 'home', position: { x: 10, z: -1 } };
-    const carrierPos = { x: 12, z: 3 }; // близко к воротам, носитель на левом фланге
+    const carrierPos = { x: AI_CFG.goalLineX - 8, z: 3 }; // близко к воротам, носитель на левом фланге
     const target = computeSupportTarget(fwd, carrierPos, [], 0, AI_CFG);
     assert.ok(Math.abs(target.x - (AI_CFG.goalLineX - AI_CFG.depthRunX)) < 0.01,
       `x=${target.x} — у линии ворот`);
@@ -142,29 +143,29 @@ describe('апгрейд-2 ИИ — первое решение после по�
 });
 
 describe('апгрейд-2 ИИ — вратарь выходит на свободный мяч', () => {
-  const state = { position: { x: -17.5, z: 0 } };
+  const state = { position: { x: -(GK_CFG.goalLineX - 2.5), z: 0 } };
 
   it('свободный медленный мяч в штрафной, вратарь ближайший — claim к мячу', () => {
     const ai = new GoalkeeperAI({ team: 'home' }, GK_CFG);
     const input = ai.update(state, {
-      ballPosition: { x: -18.5, z: 2 },
+      ballPosition: { x: -(GK_CFG.goalLineX - 1.5), z: 2 },
       ballVelocity: { x: 1, z: 0.5 },
       ballOwnerTeam: null,
       opponents: [],
       dt: 1 / 60,
     });
     assert.equal(input.mode, 'claim');
-    assert.ok(Math.abs(input.target.x - -18.15) < 0.01 && Math.abs(input.target.z - 2.175) < 0.01,
+    assert.ok(Math.abs(input.target.x - (-(GK_CFG.goalLineX - 1.5) + 0.35)) < 0.01 && Math.abs(input.target.z - 2.175) < 0.01,
       `цель у мяча с упреждением: (${input.target.x}, ${input.target.z})`);
   });
 
   it('соперник ближе к мячу — не выходим (позиционная игра)', () => {
     const ai = new GoalkeeperAI({ team: 'home' }, GK_CFG);
     const input = ai.update(state, {
-      ballPosition: { x: -18.5, z: 2 },
+      ballPosition: { x: -(GK_CFG.goalLineX - 1.5), z: 2 },
       ballVelocity: { x: 1, z: 0.5 },
       ballOwnerTeam: null,
-      opponents: [{ position: { x: -18.4, z: 1.9 } }],
+      opponents: [{ position: { x: -(GK_CFG.goalLineX - 1.6), z: 1.9 } }],
       dt: 1 / 60,
     });
     assert.notEqual(input.mode, 'claim');
@@ -173,7 +174,7 @@ describe('апгрейд-2 ИИ — вратарь выходит на своб�
   it('мяч у своего игрока — не выходим', () => {
     const ai = new GoalkeeperAI({ team: 'home' }, GK_CFG);
     const input = ai.update(state, {
-      ballPosition: { x: -18.5, z: 2 },
+      ballPosition: { x: -(GK_CFG.goalLineX - 1.5), z: 2 },
       ballVelocity: { x: 1, z: 0.5 },
       ballOwnerTeam: 'home',
       opponents: [],

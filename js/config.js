@@ -68,21 +68,22 @@ export const CONFIG = Object.freeze({
     outerGround: 0x0b0916,
   }),
 
-  // Компактное поле для матча 5×5 (TASK 02). Единицы — метры.
+  // Поле для матча 5×5 (TASK 02; размер увеличен 40×26 → 56×36 — больше
+  // пространства для ведения, длинных передач и контратак). Единицы — метры.
   // Координаты: X — длина (ворота на ±length/2), Z — ширина, Y — вверх, земля — y=0.
   // Эти же размеры в TASK 06 лягут в основу коллайдеров Rapier (единый источник правды).
   pitch: Object.freeze({
-    length: 40,
-    width: 26,
+    length: 56,
+    width: 36,
     lineWidth: 0.15,
     lineColor: 0xf5f2ff,
-    apronMargin: 3,
-    centerCircleRadius: 4,
-    penaltyBoxDepth: 7,
-    penaltyBoxWidth: 13,
-    goalAreaDepth: 2.6,
-    goalAreaWidth: 7,
-    penaltySpotDistance: 5,
+    apronMargin: 4,
+    centerCircleRadius: 5.5,
+    penaltyBoxDepth: 10,
+    penaltyBoxWidth: 18,
+    goalAreaDepth: 3.6,
+    goalAreaWidth: 10,
+    penaltySpotDistance: 7,
     cornerRadius: 1,
     grassStripeCount: 10,
     goalWidth: 6,
@@ -311,8 +312,8 @@ export const CONFIG = Object.freeze({
     spotSmooth: 0, // 0 = плечо точки мгновенно за скоростью игрока
     spotTurnRate: 0, // 0 = направление точки мгновенно за facing (иначе мяч отставал на развороте)
     spotTurnStillFactor: 0, // не используется при spotTurnRate=0
-    boardSpotX: 18.8, // точка ведения не выходит за эту зону — мяч тянет в поле
-    boardSpotZ: 11.8,
+    boardSpotX: 26.8, // полполя (28) минус 1.2: точка ведения не выходит за зону — мяч тянет в поле
+    boardSpotZ: 16.8, // полширины (18) минус 1.2
   }),
 
   // Радуга (R): сбор 0.20 с (подошва катит мяч назад), флик в баллистику

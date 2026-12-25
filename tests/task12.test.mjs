@@ -119,11 +119,11 @@ describe('TASK 12 — базовая позиция вратаря', () => {
       position: { x: 0, z: 0 }, velocity: { x: 0, z: 0 }, ownerTeam: null, ownerId: null,
     }, [gk], AI_CFG);
     assert.equal(far.mode, 'goalkeeper');
-    assert.ok(Math.abs(far.target.x - (-20 + AI_CFG.gkStepOut)) < 0.01);
+    assert.ok(Math.abs(far.target.x - (-AI_CFG.goalLineX + AI_CFG.gkStepOut)) < 0.01);
     assert.equal(far.target.z, 0);
 
     const close = computeMovementTarget(gk, {
-      position: { x: -10, z: 4 }, velocity: { x: 0, z: 0 }, ownerTeam: null, ownerId: null,
+      position: { x: -(AI_CFG.goalLineX - 10), z: 4 }, velocity: { x: 0, z: 0 }, ownerTeam: null, ownerId: null,
     }, [gk], AI_CFG);
     assert.ok(close.target.x > far.target.x, 'вышел из ворот навстречу близкому мячу');
     assert.ok(Math.abs(close.target.z - 4 * AI_CFG.gkBallZFactor) < 0.01);
@@ -132,9 +132,9 @@ describe('TASK 12 — базовая позиция вратаря', () => {
   it('вратарь гостей зеркален: свои ворота на востоке, выход на запад', () => {
     const gk = player({ id: 'gk2', role: 'gk', team: 'away', home: { x: 18.5, z: 0 }, position: { x: 18.5, z: 0 } });
     const { target } = computeMovementTarget(gk, {
-      position: { x: 10, z: -4 }, velocity: { x: 0, z: 0 }, ownerTeam: null, ownerId: null,
+      position: { x: AI_CFG.goalLineX - 10, z: -4 }, velocity: { x: 0, z: 0 }, ownerTeam: null, ownerId: null,
     }, [gk], AI_CFG);
-    assert.ok(Math.abs(target.x - (20 - AI_CFG.gkStepOut)) < 0.4, `x=${target.x}`);
+    assert.ok(Math.abs(target.x - (AI_CFG.goalLineX - AI_CFG.gkStepOut)) < 0.4, `x=${target.x}`);
     assert.ok(Math.abs(target.z - (-4 * AI_CFG.gkBallZFactor)) < 0.01);
   });
 });
@@ -259,11 +259,13 @@ describe('TASK 12 — интеграция: пятёрка домашних дв
     assert.ok(Math.abs(spacingAfter - spacingBefore) < 0.8,
       `структура сохранена: ${spacingBefore.toFixed(2)} -> ${spacingAfter.toFixed(2)}`);
     assert.ok(gk.position.z > 1.2, `вратарь сместился за мячом: z=${gk.position.z}`);
-    assert.ok(distTo(gk, -18.5, 0) < 3, 'вратарь остался у ворот');
+    assert.ok(distTo(gk, gk.home.x, gk.home.z) < 3, 'вратарь остался у ворот');
   });
 
   it('свободный мяч рядом с защитником: именно он идёт на перехват', () => {
-    const world = makeHomeWorld({ x: -8, z: -2 });
+    // Мяч у DF4 (доля поля от дома), а не у героя — иначе перехват возьмёт герой
+    const dfHomeProbe = buildRoster().find((d) => d.id === 'home-def-4').home;
+    const world = makeHomeWorld({ x: dfHomeProbe.x + 2.4, z: dfHomeProbe.z + 1.9 });
     const df4 = byId(world, 'home-def-4');
     const df5 = byId(world, 'home-def-5');
     const ball = physics.getPosition();
