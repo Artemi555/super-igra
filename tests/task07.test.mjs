@@ -158,12 +158,23 @@ describe('TASK 07 — ведение по прямой', () => {
     assert.equal(dribble.hasPossession, true, 'на спринте по прямой мяч под контролем');
 
     let possessionFrames = 0;
+    let maxLag = 0;
     for (let i = 0; i < 60; i++) {
       stepGame({ x: -1, z: 0 }, true); // резкий разворот на запад
       if (dribble.hasPossession) possessionFrames++;
+      // Регрессия «мяч отстаёт на развороте»: угол между направлением на мяч
+      // и facing не должен уходить в сторону/назад, пока игрок разворачивается
+      const b = physics.getPosition();
+      const lagAng = Math.atan2(b.x - movement.state.position.x, b.z - movement.state.position.z);
+      let lag = lagAng - movement.state.facing;
+      while (lag > Math.PI) lag -= Math.PI * 2;
+      while (lag < -Math.PI) lag += Math.PI * 2;
+      maxLag = Math.max(maxLag, Math.abs(lag));
     }
     assert.equal(dribble.hasPossession, true, 'приклеенный мяч не потерян на развороте');
     assert.ok(possessionFrames > 50, `владение удержано на развороте: ${possessionFrames}/60 кадров`);
+    assert.ok(maxLag < 0.45,
+      `мяч не отстаёт на развороте: max угол ${(maxLag * 180 / Math.PI).toFixed(0)}°`);
     const ball = physics.getPosition();
     assert.ok(ball.x < movement.state.position.x - 0.3,
       `после разворота мяч спереди на запад: ball.x=${ball.x.toFixed(2)}, player.x=${movement.state.position.x.toFixed(2)}`);

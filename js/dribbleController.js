@@ -2,15 +2,20 @@
 //
 // По прямой жалобе пользователя пружинные модели v3/v4 отменены: мяч при
 // ведении ПРИКЛЕЕН спереди игрока. Пока владение живо и мяч у земли, каждый
-// кадр скорость мяча ставится равной скорости игрока плюс коррекции к точке
-// перед ним (BallPhysics.setGlueVelocity): в установившемся режиме ошибка
+// кадр скорость мяча ставится равной скорости точки перед ним (упреждение
+// по её переносу и вращению на развороте) плюс коррекции к ней
+// (BallPhysics.setGlueVelocity): в установившемся режиме ошибка
 // ноль — мяч ровно спереди и едет вместе с игроком, позиция при этом идёт
 // через обычную физику (телепорт солверу не нравится — проверено замерами).
 // Никакого отставания, перелётов, отскоков от ног и метаний на поворотах.
 //
 // Точка: перед игроком по facing, плечо растёт со скоростью
 // (spotBase + spotPerSpeed·speed, кап spotMax): на джоге мяч у ног,
-// на спринте — отбит дальше вперёд (но по-прежнему приклеен). У бортов
+// на спринте — отбит дальше вперёд (но по-прежнему приклеен). Направление
+// и плечо точки идут мгновенно за facing/скоростью: сглаживание точки
+// давало отставание мяча на развороте, поэтому базовая скорость мяча —
+// скорость самой точки (упреждение, glueFeedforward): мяч едет по дуге
+// разворота вместе с точкой и не отстаёт от игрока. У бортов
 // точка не выходит в стенку. От соперников точка дополнительно
 // отодвигается на avoidRadius, чтобы приклеенный мяч не лез внутрь
 // чужой капсулы (main передаёт позиции остальных игроков третьим аргументом).
@@ -48,9 +53,11 @@ export class DribbleController {
       avoidRadius: 0.9, // точка не ближе этого к центру соперника (капсула 0.34 + мяч 0.26 + запас)
       glueGain: 10, // коррекция скорости к точке: м/с на метр ошибки, 1/с
       glueMaxCorr: 6, // потолок корректирующей скорости, м/с (приём/возврат к точке)
-      spotSmooth: 9, // плечо точки плавно следует за идеальным, 1/с
-      spotTurnRate: 7, // направление точки поворачивается не быстрее, рад/с
-      spotTurnStillFactor: 0.25, // на месте точка поворачивается вчетверо медленнее полной скорости
+      glueFeedforward: 1, // доля скорости точки в базовой скорости мяча (1 = точка едет как жёсткое тело)
+      glueFeedforwardMax: 12, // потолок упреждающей скорости точки, м/с
+      spotSmooth: 0, // 0 = плечо точки мгновенно за скоростью игрока (без отставания)
+      spotTurnRate: 0, // 0 = направление точки мгновенно за facing (без отставания на развороте)
+      spotTurnStillFactor: 0, // не используется при spotTurnRate=0
       boardSpotX: 18.8, // точка ведения у бортов целит в поле (не прижимает к стенке)
       boardSpotZ: 11.8,
       ...config,
@@ -66,6 +73,10 @@ export class DribbleController {
     this._aheadZ = 0;
     this._leadCur = 0;
     this._spotReady = false;
+    this._prevSpotX = 0;
+    this._prevSpotZ = 0;
+    this._prevSpotReady = false;
+    this._expectedGlueSpeed = 0;
   }
 
   get hasPossession() {
@@ -77,6 +88,8 @@ export class DribbleController {
     this._setPossession(false);
     this._loseTimer = 0;
     this._spotReady = false;
+    this._prevSpotReady = false;
+    this._expectedGlueSpeed = 0;
     // Иначе пасующий подбирает свой же пас в следующем кадре (мяч ещё в
     // радиусе подбора), и передача превращается в ведение дальше.
     this._acquireBlockTimer = this._cfg.acquireBlockTime;
@@ -87,6 +100,8 @@ export class DribbleController {
     this._acquireBlockTimer = 0;
     this._loseTimer = 0;
     this._spotReady = false;
+    this._prevSpotReady = false;
+    this._expectedGlueSpeed = 0;
   }
 
   /**
@@ -97,6 +112,8 @@ export class DribbleController {
     this._setPossession(true);
     this._loseTimer = 0;
     this._spotReady = false;
+    this._prevSpotReady = false;
+    this._expectedGlueSpeed = 0;
   }
 
   /**
@@ -139,6 +156,8 @@ export class DribbleController {
         this._setPossession(true);
         this._loseTimer = 0;
         this._spotReady = false; // точка стартует от идеальной, без рывка из прошлой жизни
+        this._prevSpotReady = false;
+        this._expectedGlueSpeed = 0;
       } else {
         return;
       }
@@ -148,7 +167,7 @@ export class DribbleController {
     // Порог честный к скорости самого игрока: приклеенный мяч на спринте едет
     // с его скоростью, а солвер на контактах добавляет всплески — это не потеря.
     // Далеко — с льготой: владение живо, пока не истечёт loseGraceTime.
-    const loseSpeedLimit = Math.max(cfg.loseSpeed, (player.speed ?? 0) + 7);
+    const loseSpeedLimit = Math.max(cfg.loseSpeed, (player.speed ?? 0) + 7, this._expectedGlueSpeed || 0);
     if (ballSpeed > loseSpeedLimit || ballPos.y > 1.6) {
       this._setPossession(false);
       this._loseTimer = 0;
@@ -169,12 +188,15 @@ export class DribbleController {
     // плавная точка при этом устаревает — при приземлении инициализируем заново
     if (ballPos.y >= cfg.radius + 0.45) {
       this._spotReady = false;
+      this._prevSpotReady = false;
+      this._expectedGlueSpeed = 0;
       return;
     }
 
-    // Точка приклеивания: спереди игрока, плечо растёт со скоростью; направление
-    // и плечо сглажены (spotTurnRate/spotSmooth, на месте поворот медленнее) —
-    // на развороте точка обтекает игрока по дуге, мяч не срезает через него.
+    // Точка приклеивания: спереди игрока, плечо растёт со скоростью. При
+    // spotTurnRate/spotSmooth = 0 направление и плечо мгновенно за
+    // facing/скоростью (без отставания на развороте); сглаживание оставлено
+    // только как отключаемая опция конфига.
     const speed = player.speed ?? Math.hypot(player.velocity?.x ?? 0, player.velocity?.z ?? 0);
     const lead = Math.min(cfg.spotMax, cfg.spotBase + cfg.spotPerSpeed * speed);
     const idealAheadX = Math.sin(player.facing);
@@ -269,8 +291,40 @@ export class DribbleController {
     // спереди за доли секунды. Позицию не телепортируем (см. шапку), а
     // скорость ставим сразу: плавная доводка на развороте срезала путь
     // мяча через игрока — солвер выстреливал его (проверено замерами).
+    //
+    // Упреждение точки (glueFeedforward): базовая скорость — не скорость
+    // центра игрока, а скорость самой точки спереди (перенос + вращение
+    // по дуге разворота, взятая конечной разностью мировой точки).
+    // Без неё на резком развороте мяч отставал от facing: точка уходила
+    // по дуге быстрее, чем коррекция (потолок 6 м/с) успевала догонять.
     const pvX = player.velocity?.x ?? 0;
     const pvZ = player.velocity?.z ?? 0;
+    let baseX = pvX;
+    let baseZ = pvZ;
+    const ff = Math.max(0, Math.min(1, cfg.glueFeedforward ?? 0));
+    // Скорость именно ИДЕАЛЬНОЙ точки (игрок + ahead·lead, до бордовых
+    // клампов и отодвигания от соперников): конечная точка у стенки прыгает
+    // (кламп против enforcement), и её разность давала всплески скорости.
+    const idealSpotX = player.position.x + this._aheadX * this._leadCur;
+    const idealSpotZ = player.position.z + this._aheadZ * this._leadCur;
+    if (ff > 0 && this._prevSpotReady) {
+      let ffX = (idealSpotX - this._prevSpotX) / dt;
+      let ffZ = (idealSpotZ - this._prevSpotZ) / dt;
+      const ffLen = Math.hypot(ffX, ffZ);
+      const ffMax = cfg.glueFeedforwardMax ?? 0;
+      if (ffMax > 0 && ffLen > ffMax) {
+        ffX *= ffMax / ffLen;
+        ffZ *= ffMax / ffLen;
+      }
+      baseX = pvX * (1 - ff) + ffX * ff;
+      baseZ = pvZ * (1 - ff) + ffZ * ff;
+      // Честный потолок потери: приклеенный мяч законно едет со скоростью
+      // точки (на развороте это перенос + дуга, до ~16 м/с) — это не потеря.
+      this._expectedGlueSpeed = Math.hypot(ffX, ffZ) + (cfg.glueMaxCorr ?? 0) + 3;
+    }
+    this._prevSpotX = idealSpotX;
+    this._prevSpotZ = idealSpotZ;
+    this._prevSpotReady = true;
     let corrX = (spotX - ballPos.x) * cfg.glueGain;
     let corrZ = (spotZ - ballPos.z) * cfg.glueGain;
     const corrLen = Math.hypot(corrX, corrZ);
@@ -278,7 +332,7 @@ export class DribbleController {
       corrX *= cfg.glueMaxCorr / corrLen;
       corrZ *= cfg.glueMaxCorr / corrLen;
     }
-    this._ball.setGlueVelocity?.(pvX + corrX, pvZ + corrZ);
+    this._ball.setGlueVelocity?.(baseX + corrX, baseZ + corrZ);
   }
 
   _setPossession(owned) {
