@@ -53,6 +53,8 @@ export class DribbleController {
       avoidRadius: 0.9, // точка не ближе этого к центру соперника (капсула 0.34 + мяч 0.26 + запас)
       glueGain: 10, // коррекция скорости к точке: м/с на метр ошибки, 1/с
       glueMaxCorr: 6, // потолок корректирующей скорости, м/с (приём/возврат к точке)
+      closeGripRadius: 0.95, // у самого тела (контакт 0.86) мяч цепляется даже вскользь
+      closeGripSpeed: 14, // потолок скорости «липкого» контакта вплотную, м/с
       glueFeedforward: 1, // доля скорости точки в базовой скорости мяча (1 = точка едет как жёсткое тело)
       glueFeedforwardMax: 12, // потолок упреждающей скорости точки, м/с
       spotSmooth: 0, // 0 = плечо точки мгновенно за скоростью игрока (без отставания)
@@ -134,6 +136,7 @@ export class DribbleController {
     const ballSpeed = this._ball.getSpeed();
     const cfg = this._cfg;
 
+    let justAcquired = false;
     if (!this._possessed) {
       // Быстрый мяч навстречу игроку тоже можно принять (приём паса/перехват): скорость растёт
       // со встречной скоростью сближения (игрок бежит к мячу — принять легче).
@@ -147,10 +150,22 @@ export class DribbleController {
         : 0;
       const closingSpeed = velTowardPlayer + Math.max(0, playerClosing);
       const speedLimit = cfg.acquireMaxSpeed + Math.max(0, closingSpeed) * 0.75;
+      // «Цепкость» приёма (жалоба: мяч перестал цепляться):
+      // 1) по относительной скорости — мяч у ног, уходящий от бегущего игрока
+      //    с той же скоростью, цепляется сразу, а не когда трение замедлит его;
+      // 2) вплотную у тела — мяч как будто коснулся ноги/корпуса: липнет даже
+      //    вскользь и на скорости до closeGripSpeed (быстрый пас у тела).
+      const relSpeed = Math.hypot(
+        ballVel.x - (player.velocity?.x ?? 0),
+        ballVel.z - (player.velocity?.z ?? 0),
+      );
+      const relativeGrip = relSpeed <= cfg.acquireMaxSpeed;
+      const closeGrip = distance <= (cfg.closeGripRadius ?? 0) &&
+        ballSpeed <= Math.max(cfg.closeGripSpeed ?? 0, cfg.loseSpeed, (player.speed ?? 0) + 7);
       const canAcquire =
         this._acquireBlockTimer <= 0 &&
         distance <= cfg.acquireRadius &&
-        (ballSpeed <= speedLimit || comingToPlayer) &&
+        (ballSpeed <= speedLimit || comingToPlayer || relativeGrip || closeGrip) &&
         ballPos.y < cfg.radius + 0.6;
       if (canAcquire) {
         this._setPossession(true);
@@ -158,6 +173,7 @@ export class DribbleController {
         this._spotReady = false; // точка стартует от идеальной, без рывка из прошлой жизни
         this._prevSpotReady = false;
         this._expectedGlueSpeed = 0;
+        justAcquired = true;
       } else {
         return;
       }
@@ -167,8 +183,10 @@ export class DribbleController {
     // Порог честный к скорости самого игрока: приклеенный мяч на спринте едет
     // с его скоростью, а солвер на контактах добавляет всплески — это не потеря.
     // Далеко — с льготой: владение живо, пока не истечёт loseGraceTime.
+    // В кадре захвата скорость ещё входящая (приклейка применится ниже в этом
+    // же кадре и погасит её): быстрый приём не должен мгновенно теряться.
     const loseSpeedLimit = Math.max(cfg.loseSpeed, (player.speed ?? 0) + 7, this._expectedGlueSpeed || 0);
-    if (ballSpeed > loseSpeedLimit || ballPos.y > 1.6) {
+    if (!justAcquired && (ballSpeed > loseSpeedLimit || ballPos.y > 1.6)) {
       this._setPossession(false);
       this._loseTimer = 0;
       return;

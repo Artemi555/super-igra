@@ -205,6 +205,26 @@ describe('TASK 07 — ведение по прямой', () => {
     assert.ok(physics.getSpeed() < 3.5,
       `скорость мяча после приёма низкая: ${physics.getSpeed().toFixed(2)} м/с`);
   });
+
+  it('цепкость: быстрый мяч вскользь у тела (13 м/с, сдвиг 0.9 м) прилипает, а не пролетает мимо', () => {
+    resetScenario({ x: 1.4, y: CONFIG.ball.radius, z: 0.9 });
+    physics.setVelocity({ x: -13, y: 0, z: 0 }); // быстрый пас вскользь мимо игрока
+    for (let i = 0; i < 60; i++) stepGame({ x: 0, z: 0 });
+    assert.equal(dribble.hasPossession, true, 'мяч у тела приклеился и не пролетел мимо');
+    assert.ok(physics.getSpeed() < 3.5,
+      `скорость мяча после приёма низкая: ${physics.getSpeed().toFixed(2)} м/с`);
+    assert.ok(ballPlayerDistance() < 1.5,
+      `мяч остался у игрока: ${ballPlayerDistance().toFixed(2)} м`);
+  });
+
+  it('цепкость: мяч у ног, уходящий от бегущего игрока, цепляется по относительной скорости', () => {
+    resetScenario({ x: 1.2, y: CONFIG.ball.radius, z: 0 });
+    movement.state.velocity = { x: 4.3, z: 0 }; // игрок уже бежит на джоге на восток
+    physics.setVelocity({ x: 9, y: 0, z: 0 }); // мяч впереди у ног, уходит быстрее игрока
+    for (let i = 0; i < 30; i++) stepGame({ x: 1, z: 0 });
+    assert.equal(dribble.hasPossession, true,
+      'мяч прилип сразу по относительной скорости, не дожидаясь замедления трением');
+  });
 });
 
 describe('TASK 07 — смена направления', () => {
