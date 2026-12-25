@@ -216,6 +216,92 @@ describe('Анимации финтов (апгрейд-4): feint / rainbow / ro
   });
 });
 
+describe('Анимации отборов и подкатов (апгрейд-5): tackle / slide / stumble', () => {
+  it('отбор стоя: нога выпадает вперёд и выпрямляется, таз проваливается, затем возврат в бег', () => {
+    const joints = fakeJoints();
+    const animator = new AnimationController(joints);
+    const baseY = joints.hips.position.y;
+    animator.setSpeed(3);
+    animator.tackle(1);
+    assert.equal(animator.state, 'tackle');
+    step(animator, 0.16);
+    assert.ok(joints.hipR.rotation.x < -0.45,
+      `выпад правой ногой в мяч: hipR.x=${joints.hipR.rotation.x.toFixed(2)}`);
+    assert.ok(joints.kneeR.rotation.x < 0.3,
+      `нога выпрямлена: kneeR.x=${joints.kneeR.rotation.x.toFixed(2)}`);
+    assert.ok(joints.hips.position.y < baseY - 0.2,
+      `таз провалился в выпаде: hipsY=${joints.hips.position.y.toFixed(2)}`);
+    assert.ok(joints.root.rotation.x > 0.12,
+      `корень клюнул вперёд: rootX=${joints.root.rotation.x.toFixed(2)}`);
+    step(animator, 0.6);
+    assert.equal(animator.state, 'run', 'после отбора — снова бег');
+    assert.ok(Math.abs(joints.root.rotation.x) < 0.02, 'наклон корня снят');
+  });
+
+  it('подкат: таз на земле, нога выпрямлена вперёд, корпус откинут назад, затем подъём в бег', () => {
+    const joints = fakeJoints();
+    const animator = new AnimationController(joints);
+    const baseY = joints.hips.position.y;
+    animator.setSpeed(4);
+    animator.slideTackle(1);
+    assert.equal(animator.state, 'slide');
+    step(animator, 0.3);
+    assert.ok(joints.hips.position.y < baseY - 0.4,
+      `таз на земле: hipsY=${joints.hips.position.y.toFixed(2)} vs базы ${baseY}`);
+    assert.ok(joints.hipR.rotation.x < -0.9,
+      `нога выбрашена вперёд: hipR.x=${joints.hipR.rotation.x.toFixed(2)}`);
+    assert.ok(joints.kneeR.rotation.x < 0.25,
+      `нога выпрямлена: kneeR.x=${joints.kneeR.rotation.x.toFixed(2)}`);
+    assert.ok(joints.torso.rotation.x < -0.15,
+      `корпус откинут назад: torso.x=${joints.torso.rotation.x.toFixed(2)}`);
+    step(animator, 0.7);
+    assert.equal(animator.state, 'run', 'после подката игрок поднялся и бежит');
+    assert.ok(Math.abs(joints.root.rotation.z) < 0.02, 'крен корня снят');
+  });
+
+  it('подкат с промахом (длинный duration): держится на земле дольше и зеркально левой ногой', () => {
+    const joints = fakeJoints();
+    const animator = new AnimationController(joints);
+    const baseY = joints.hips.position.y;
+    animator.slideTackle(-1, 1.22);
+    step(animator, 0.7);
+    assert.equal(animator.state, 'slide', 'промах: игрок ещё на земле');
+    assert.ok(joints.hips.position.y < baseY - 0.4,
+      `таз всё ещё внизу: hipsY=${joints.hips.position.y.toFixed(2)}`);
+    assert.ok(joints.hipL.rotation.x < -0.9,
+      `зеркально выбивает левая: hipL.x=${joints.hipL.rotation.x.toFixed(2)}`);
+    step(animator, 0.7);
+    assert.equal(animator.state, 'idle', 'после долгого подката — подъём в покой (скорость не задана)');
+  });
+
+  it('спотыкание носителя: руки-мельница в обе стороны, колено подламывается, затем возврат', () => {
+    const joints = fakeJoints();
+    const animator = new AnimationController(joints);
+    animator.setSpeed(3);
+    animator.stumble(1);
+    assert.equal(animator.state, 'stumble');
+    const leftArm = collect(animator, joints, 'shoulderL', 0.3);
+    assert.ok(Math.min(...leftArm) < -0.8,
+      `рука взлетает вперёд-вверх: min=${Math.min(...leftArm).toFixed(2)}`);
+    assert.ok(Math.max(...leftArm) > 0.4,
+      `рука отмахивает назад: max=${Math.max(...leftArm).toFixed(2)}`);
+    step(animator, 0.4);
+    assert.equal(animator.state, 'run', 'после спотыкания — снова бег');
+    assert.ok(Math.abs(joints.root.rotation.z) < 0.02, 'виляние корня снято');
+  });
+
+  it('setSpeed не прерывает отборы и подкат, но запоминает скорость', () => {
+    const joints = fakeJoints();
+    const animator = new AnimationController(joints);
+    animator.setSpeed(3);
+    animator.slideTackle(1);
+    animator.setSpeed(0); // игрок на земле — скорость 0
+    assert.equal(animator.state, 'slide', 'подкат не прерывается локомоцией');
+    step(animator, 1.0);
+    assert.equal(animator.state, 'idle', 'вернулся по запомненной скорости 0');
+  });
+});
+
 describe('TASK 04/05 — скорость: Stop при плавном замедлении', () => {
   it('постепенное снижение скорости через setSpeed проходит через Stop, затем Idle', () => {
     const joints = fakeJoints();

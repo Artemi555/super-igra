@@ -245,7 +245,7 @@ async function boot() {
       entity.dashTimer = 0;
       entity.spinTimer = 0;
       entity.rouletteTimer = 0;
-      if (entity.animator.state === 'shoot' || entity.animator.state === 'dive') {
+      if (['shoot', 'dive', 'feint', 'rainbow', 'roulette', 'tackle', 'slide', 'stumble'].includes(entity.animator.state)) {
         entity.animator.setState('idle');
       }
     }
@@ -623,14 +623,16 @@ async function boot() {
 
         // На земле (промах подкатом/спотыкание) — без движения; в рывке
         // подката — по инерции заданного направления (апгрейд-3)
-        if (entity.downTimer > 0) {
-          entity.downTimer -= dt;
-          move = { x: 0, z: 0 };
-          sprint = false;
-        } else if (entity.dashTimer > 0) {
+        if (entity.downTimer > 0) entity.downTimer -= dt;
+        if (entity.dashTimer > 0) {
+          // Рывок (подкат/финты) идёт, даже если игрок на земле после промаха:
+          // раньше downTimer морозил рывок, а после подъёма игрок дёргался вдогонку
           entity.dashTimer -= dt;
           if (entity.dashDir) move = entity.dashDir;
           sprint = true;
+        } else if (entity.downTimer > 0) {
+          move = { x: 0, z: 0 };
+          sprint = false;
         }
         const moved = entity.movement.update(dt, move, sprint);
 
@@ -743,7 +745,9 @@ async function boot() {
         const dl = Math.hypot(dx, dz) || 1;
         entity.dashDir = { x: dx / dl, z: dz / dl };
         entity.dashTimer = 0.45;
-        entity.animator.rainbow(); // анимация флика через соперника (апгрейд-4)
+        const rainbowRight = { x: -Math.cos(f), z: Math.sin(f) };
+        const rainbowSide = (entity.dashDir.x * rainbowRight.x + entity.dashDir.z * rainbowRight.z) >= 0 ? 1 : -1;
+        entity.animator.rainbow(rainbowSide); // анимация флика через соперника (апгрейд-4)
         return true;
       }
 
@@ -815,16 +819,24 @@ async function boot() {
           carrierState: carrier.lastMoved,
         });
         if (!res.attempted) return res;
+        // Нога отбора — со стороны мяча относительно взгляда отбирающего:
+        // direction +1 — правая нога, -1 — левая (аниматор из апгрейда-5)
+        const ballPosNow = ballPhysics.getPosition();
+        const tacklerRight = { x: -Math.cos(tackler.lastMoved.facing), z: Math.sin(tackler.lastMoved.facing) };
+        const legSide = ((ballPosNow.x - tackler.lastMoved.position.x) * tacklerRight.x
+          + (ballPosNow.z - tackler.lastMoved.position.z) * tacklerRight.z) >= 0 ? 1 : -1;
         if (type === 'slide') {
           tackler.dashTimer = 0.32;
           tackler.dashDir = res.dashDir;
-          const aheadX = Math.sin(tackler.lastMoved.facing);
-          const aheadZ = Math.cos(tackler.lastMoved.facing);
-          const side = Math.sign(aheadZ * res.dashDir.x - aheadX * res.dashDir.z) || 1;
-          tackler.animator.dive(side);
+          // Подкат: успех — быстрое скольжение и подъём, промах — рывок
+          // плюс slideDownTime на земле внутри той же анимации
+          const slideDuration = res.success ? 0.85 : 0.32 + CONFIG.tackle.slideDownTime;
+          tackler.animator.slideTackle(legSide, slideDuration);
           if (!res.success) {
             tackler.downTimer = Math.max(tackler.downTimer, CONFIG.tackle.slideDownTime);
           }
+        } else {
+          tackler.animator.tackle(legSide); // отбор стоя: выпад ногой в мяч
         }
         if (res.success) {
           carrier.dribble.release();
@@ -836,6 +848,9 @@ async function boot() {
             const vel = ballPhysics.getVelocity();
             ballPhysics.setVelocity({ x: res.pokeVelocity.x, y: vel.y, z: res.pokeVelocity.z });
             carrier.downTimer = Math.max(carrier.downTimer, CONFIG.tackle.carrierStumbleTime);
+            const carrierRight = { x: -Math.cos(carrier.lastMoved.facing), z: Math.sin(carrier.lastMoved.facing) };
+            const stumbleSide = (res.pokeVelocity.x * carrierRight.x + res.pokeVelocity.z * carrierRight.z) >= 0 ? 1 : -1;
+            carrier.animator.stumble(stumbleSide); // носитель спотыкается от подката
           }
           incomingPass = null;
         }

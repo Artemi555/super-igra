@@ -29,9 +29,12 @@ export const ANIMATION_STATES = Object.freeze({
   turn: Object.freeze({ duration: 0.8, blend: 0.18 }),
   shoot: Object.freeze({ duration: 0.62, blend: 0.05 }), // TASK 09
   dive: Object.freeze({ duration: 0.7, blend: 0.06 }), // TASK 15: бросок вратаря
-  feint: Object.freeze({ duration: 0.45, blend: 0.07 }), // финт/ложный удар (апгрейд-4)
-  rainbow: Object.freeze({ duration: 0.55, blend: 0.06 }), // радуга через соперника
-  roulette: Object.freeze({ duration: 0.6, blend: 0.06 }), // марсельская рулетка: разворот 360°
+  feint: Object.freeze({ duration: 0.55, blend: 0.07 }), // финт/ложный удар (апгрейд-4, переработан в апгрейде-5)
+  rainbow: Object.freeze({ duration: 0.6, blend: 0.06 }), // радуга через соперника
+  roulette: Object.freeze({ duration: 0.62, blend: 0.06 }), // марсельская рулетка: разворот 360°
+  tackle: Object.freeze({ duration: 0.55, blend: 0.06 }), // отбор стоя: выпад ногой в мяч (апгрейд-5)
+  slide: Object.freeze({ duration: 0.85, blend: 0.05 }), // подкат: скольжение по земле; duration задаёт main по исходу
+  stumble: Object.freeze({ duration: 0.5, blend: 0.07 }), // спотыкание носителя после подката
 });
 
 const RUN_PARAMS = Object.freeze({
@@ -64,6 +67,20 @@ function smoothstep(t) {
 function easeInOutCubic(t) {
   const x = Math.min(1, Math.max(0, t));
   return x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
+}
+
+/** Огибающая канала корня по ключевым точкам [прогресс, значение] (плавные переходы). */
+function envKeys(progress, keys) {
+  const x = Math.min(1, Math.max(0, progress));
+  if (x <= keys[0][0]) return keys[0][1];
+  for (let i = 0; i < keys.length - 1; i++) {
+    const [t0, v0] = keys[i];
+    const [t1, v1] = keys[i + 1];
+    if (x >= t0 && x <= t1) {
+      return v0 + (v1 - v0) * smoothstep((x - t0) / Math.max(1e-6, t1 - t0));
+    }
+  }
+  return keys[keys.length - 1][1];
 }
 
 /** Базовая стойка: ноги чуть расставлены, руки слегка отведены, локти присогнуты. */
@@ -338,123 +355,90 @@ function sampleDive(baseY, time, direction = 1) {
 }
 
 /**
- * Финт (апгрейд-4): присед-plant -> резкий уход корпусом в сторону direction
- * (нога вышагивает, корпус скручен, руки против) -> восстановление.
- * fake=true (ложный удар): сначала нога уходит в замах как для удара.
- * Наклон корня в сторону ведёт update (огибающая rotation.z).
+ * Финт (переработан): продаём ложное направление — присед, крен корпусом
+ * и взглядом в сторону увода, опорная нога выставлена туда же; затем резкий
+ * уход: корпус открывается в сторону выхода, вышагивающая нога уходит вперёд,
+ * вторая сильно отталкивает сзади, руки пампят как на старте спринта.
+ * fake=true (ложный удар): вместо шага нога уходит в настоящий замах как для
+ * удара (пик на «dip»), затем резко ставится у мяча, а тело уходит вбок.
+ * direction: +1 — выход вправо от взгляда игрока (крен корня ведёт update).
  */
 function sampleFeint(baseY, time, direction = 1, fake = false) {
   const d = direction < 0 ? -1 : 1;
   const key = (mutator) => mutator(basePose(baseY));
+  const exitLeg = d > 0 ? 'R' : 'L';
+  const fakeLeg = d > 0 ? 'L' : 'R';
+  const out = (side) => (side === 'L' ? 1 : -1);
+  const leg = (p, name, x, knee, ankle, z = 0) => {
+    p[`hip${name}`].x = x; p[`hip${name}`].z = z;
+    p[`knee${name}`].x = knee; p[`ankle${name}`].x = ankle;
+  };
+  const arm = (p, name, x, z, elbow) => {
+    p[`shoulder${name}`].x = x; p[`shoulder${name}`].z = z; p[`elbow${name}`].x = elbow;
+  };
 
   const plant = key((p) => {
-    p.hipsY = baseY - 0.05;
-    p.hipL.x = 0.12; p.kneeL.x = 0.45; p.ankleL.x = -0.3;
-    p.hipR.x = 0.12; p.kneeR.x = 0.45; p.ankleR.x = -0.3;
-    p.torso.x = 0.24; p.torso.y = -d * 0.15;
-    p.shoulderL.z = 0.45; p.shoulderR.z = -0.45;
-    p.elbowL.x = -0.7; p.elbowR.x = -0.7;
-    p.head.x = 0.32; p.head.y = d * 0.3; // взгляд в мяч, плечи направо/налево-обманка
+    p.hipsY = baseY - 0.07;
+    leg(p, fakeLeg, -0.25, 0.5, -0.32, out(fakeLeg) * 0.22); // нога выставлена в ложную сторону
+    leg(p, exitLeg, 0.18, 0.52, -0.3, out(exitLeg) * 0.05);  // толчковая загружена
+    p.torso.x = 0.3; p.torso.y = d * 0.3; p.hips.y = -d * 0.1;
+    arm(p, fakeLeg, -0.4, out(fakeLeg) * 0.4, -0.7);
+    arm(p, exitLeg, 0.5, out(exitLeg) * 0.4, -0.7);
+    p.head.x = 0.3; p.head.y = d * 0.45; // голова смотрит в ложную сторону — продаём финт
     if (fake) { // нога в замахе — как настоящий удар
-      p.hipR.x = 0.55; p.kneeR.x = 0.95; p.ankleR.x = -0.6;
+      leg(p, 'R', 0.55, 0.95, -0.6);
       p.torso.y = 0.28; p.hips.y = 0.12;
     }
     return p;
   });
-  const explode = key((p) => {
-    p.hipsY = baseY - 0.02;
-    // Нога шагает в сторону финта, опорная уходит назад с присогнутым коленом
-    if (d > 0) {
-      p.hipR.x = -0.55; p.kneeR.x = 0.15; p.ankleR.x = 0.2;
-      p.hipL.x = 0.42; p.kneeL.x = 0.55; p.ankleL.x = -0.35;
-    } else {
-      p.hipL.x = -0.55; p.kneeL.x = 0.15; p.ankleL.x = 0.2;
-      p.hipR.x = 0.42; p.kneeR.x = 0.55; p.ankleR.x = -0.35;
+  const dip = key((p) => {
+    p.hipsY = baseY - 0.1;
+    leg(p, fakeLeg, -0.42, 0.55, -0.35, out(fakeLeg) * 0.3);
+    leg(p, exitLeg, 0.26, 0.6, -0.28, out(exitLeg) * 0.08);
+    p.torso.x = 0.34; p.torso.y = d * 0.38; p.hips.y = -d * 0.14;
+    arm(p, fakeLeg, -0.55, out(fakeLeg) * 0.5, -0.75);
+    arm(p, exitLeg, 0.65, out(exitLeg) * 0.5, -0.75);
+    p.head.x = 0.34; p.head.y = d * 0.55; // взгляд максимально в обманку
+    if (fake) { // пик замаха
+      leg(p, 'R', 0.72, 1.08, -0.7);
+      p.torso.y = 0.34;
     }
-    p.torso.x = 0.16; p.torso.y = -d * 0.45; p.torso.z = d * 0.18;
-    p.hips.y = d * 0.16; p.hips.z = d * 0.06;
-    p.shoulderL.x = d * 0.5; p.shoulderR.x = -d * 0.5;
-    p.shoulderL.z = 0.55; p.shoulderR.z = -0.55;
-    p.elbowL.x = -0.8; p.elbowR.x = -0.8;
-    p.head.x = 0.1; p.head.y = d * 0.45; // голова уже смотрит в уход
+    return p;
+  });
+  const explode = key((p) => {
+    p.hipsY = baseY - 0.03;
+    leg(p, exitLeg, -0.62, 0.18, 0.25, out(exitLeg) * 0.28); // вышагивает в сторону выхода
+    leg(p, fakeLeg, 0.48, 0.42, -0.32, out(fakeLeg) * 0.06); // толчковая отталкивает сзади
+    p.torso.x = 0.34; p.torso.y = -d * 0.42; p.hips.y = d * 0.18; p.hips.z = d * 0.05;
+    arm(p, exitLeg, -0.8, out(exitLeg) * 0.35, -1.0); // руки пампят как на старте
+    arm(p, fakeLeg, 0.65, out(fakeLeg) * 0.45, -0.6);
+    p.head.x = 0.12; p.head.y = -d * 0.4; // голова резко — уже в выход
+    if (fake) leg(p, 'R', -0.05, 0.25, -0.1, -0.05); // замаховая нога резко ставится у мяча
+    return p;
+  });
+  const stride = key((p) => {
+    p.hipsY = baseY - 0.01;
+    leg(p, exitLeg, -0.15, 0.45, -0.2, out(exitLeg) * 0.12);
+    leg(p, fakeLeg, -0.3, 0.7, -0.3, out(fakeLeg) * 0.1);
+    p.torso.x = 0.24; p.torso.y = -d * 0.18; p.hips.y = d * 0.08;
+    arm(p, exitLeg, 0.3, out(exitLeg) * 0.3, -0.7);
+    arm(p, fakeLeg, -0.5, out(fakeLeg) * 0.35, -0.9);
+    p.head.x = 0.1; p.head.y = -d * 0.2;
+    if (fake) leg(p, 'R', 0.3, 0.4, -0.2);
     return p;
   });
   const recovery = key((p) => {
     p.hipsY = baseY - 0.01;
-    p.hipL.x = 0.05; p.kneeL.x = 0.2; p.ankleL.x = -0.15;
-    p.hipR.x = -0.08; p.kneeR.x = 0.25; p.ankleR.x = -0.1;
-    p.torso.x = 0.08; p.torso.y = -d * 0.1;
-    p.shoulderL.z = 0.25; p.shoulderR.z = -0.25;
-    p.elbowL.x = -0.5; p.elbowR.x = -0.5;
-    p.head.x = 0.08;
+    leg(p, exitLeg, -0.08, 0.25, -0.12, out(exitLeg) * 0.08);
+    leg(p, fakeLeg, 0.04, 0.2, -0.1, out(fakeLeg) * 0.06);
+    p.torso.x = 0.1; p.torso.y = -d * 0.05;
+    arm(p, 'L', 0.05, 0.25, -0.55);
+    arm(p, 'R', -0.05, -0.25, -0.55);
+    p.head.x = 0.08; p.head.y = 0;
     return p;
   });
 
-  const keys = [[0, plant], [0.16, explode], [0.45, recovery]];
-  const t = Math.min(Math.max(time, 0), 0.45);
-  for (let i = 0; i < keys.length - 1; i++) {
-    const [t0, p0] = keys[i];
-    const [t1, p1] = keys[i + 1];
-    if (t >= t0 && t <= t1) {
-      return lerpPose(p0, p1, smoothstep((t - t0) / (t1 - t0)));
-    }
-  }
-  return recovery;
-}
-
-/**
- * Радуга (апгрейд-4): нога волочит мяч назад за собой, затем резкий флик
- * пяткой вверх через мяч; корпус отклоняется назад, руки — для равновесия.
- */
-function sampleRainbow(baseY, time) {
-  const key = (mutator) => mutator(basePose(baseY));
-  const plantL = (p) => {
-    p.hipL.x = 0.08; p.kneeL.x = 0.28; p.ankleL.x = -0.2;
-    return p;
-  };
-
-  const gather = key((p) => {
-    plantL(p);
-    p.hipsY = baseY - 0.04;
-    p.hipR.x = 0.55; p.kneeR.x = 0.75; p.ankleR.x = -0.35; // пятка за спину, мяч на подъёме
-    p.torso.x = 0.2; p.torso.y = 0.15;
-    p.shoulderL.z = 0.4; p.shoulderR.z = -0.4;
-    p.elbowL.x = -0.6; p.elbowR.x = -0.6;
-    p.head.x = 0.35; // взгляд в мяч
-    return p;
-  });
-  const flick = key((p) => {
-    plantL(p);
-    p.hipsY = baseY + 0.07; // подскок при перебросе
-    p.hipR.x = -0.45; p.kneeR.x = 0.2; p.ankleR.x = 0.55; // резкий флик вверх вперёд
-    p.torso.x = -0.14; p.torso.y = -0.2; // отклонение назад
-    p.shoulderL.z = 0.95; p.shoulderR.z = -0.95;
-    p.shoulderL.x = -0.3; p.shoulderR.x = 0.3;
-    p.elbowL.x = -0.35; p.elbowR.x = -0.35;
-    p.head.x = -0.12;
-    return p;
-  });
-  const land = key((p) => {
-    plantL(p);
-    p.hipsY = baseY - 0.03;
-    p.hipR.x = -0.15; p.kneeR.x = 0.55; p.ankleR.x = -0.25;
-    p.torso.x = 0.1;
-    p.shoulderL.z = 0.35; p.shoulderR.z = -0.35;
-    p.elbowL.x = -0.5; p.elbowR.x = -0.5;
-    p.head.x = 0.15;
-    return p;
-  });
-  const recovery = key((p) => {
-    plantL(p);
-    p.hipR.x = 0.02; p.kneeR.x = 0.18; p.ankleR.x = -0.1;
-    p.torso.x = 0.05;
-    p.shoulderL.z = 0.2; p.shoulderR.z = -0.2;
-    p.elbowL.x = -0.5; p.elbowR.x = -0.5;
-    p.head.x = 0.05;
-    return p;
-  });
-
-  const keys = [[0, gather], [0.2, flick], [0.4, land], [0.55, recovery]];
+  const keys = [[0, plant], [0.1, dip], [0.22, explode], [0.38, stride], [0.55, recovery]];
   const t = Math.min(Math.max(time, 0), 0.55);
   for (let i = 0; i < keys.length - 1; i++) {
     const [t0, p0] = keys[i];
@@ -467,57 +451,362 @@ function sampleRainbow(baseY, time) {
 }
 
 /**
- * Марсельская рулетка (апгрейд-4): присед, корпус скручен по вращению,
- * опорная нога-пяточка, вторая поджата — разворот на 360° ведёт update
- * через rotation.y корня (как turn, но полный оборот).
+ * Радуга (переработана): опорная левая нога стоит, правая подошвой волочит
+ * мяч назад себе за спину, затем резкий флик пяткой вверх через мяч:
+ * подскок, корпус прогибается назад, руки взлетают для равновесия и
+ * разворачивают тело к выходу (крен/разворот корня ведёт update),
+ * приземление на правую с амортизацией и первые шаги из манёвра.
+ */
+function sampleRainbow(baseY, time) {
+  const key = (mutator) => mutator(basePose(baseY));
+
+  const gather = key((p) => {
+    p.hipsY = baseY - 0.06;
+    p.hipL.x = 0.06; p.kneeL.x = 0.32; p.ankleL.x = -0.22; // опорная присогнута
+    p.hipR.x = 0.62; p.kneeR.x = 0.5; p.ankleR.x = -0.45;  // пятка за спину, мяч на подъёме
+    p.torso.x = 0.34; p.torso.y = 0.18;
+    p.shoulderL.z = 0.45; p.shoulderR.z = -0.45;
+    p.elbowL.x = -0.65; p.elbowR.x = -0.65;
+    p.head.x = 0.42; // взгляд в мяч
+    return p;
+  });
+  const flick = key((p) => {
+    p.hipsY = baseY + 0.13; // подскок при перебросе
+    p.hipL.x = 0.28; p.kneeL.x = 0.5; p.ankleL.x = -0.3;   // опорная уходит назад с толчка
+    p.hipR.x = -0.88; p.kneeR.x = 0.22; p.ankleR.x = -0.5; // резкий флик вверх вперёд, носок вверх
+    p.torso.x = -0.24; p.torso.y = -0.22;                  // прогиб назад
+    p.shoulderL.x = -0.65; p.shoulderL.z = 0.85;
+    p.shoulderR.x = 0.55; p.shoulderR.z = -0.85;
+    p.elbowL.x = -0.35; p.elbowR.x = -0.35;
+    p.head.x = -0.18; // голова вверх — за летящим мячом
+    return p;
+  });
+  const land = key((p) => {
+    p.hipsY = baseY - 0.05;
+    p.hipL.x = -0.18; p.kneeL.x = 0.5; p.ankleL.x = -0.25;
+    p.hipR.x = -0.32; p.kneeR.x = 0.62; p.ankleR.x = -0.25; // приземление с амортизацией
+    p.torso.x = 0.2; p.torso.y = -0.1;
+    p.shoulderL.x = 0.3; p.shoulderR.x = -0.4;
+    p.shoulderL.z = 0.45; p.shoulderR.z = -0.45;
+    p.elbowL.x = -0.8; p.elbowR.x = -0.8;
+    p.head.x = 0.18;
+    return p;
+  });
+  const recovery = key((p) => {
+    p.hipsY = baseY - 0.01;
+    p.hipL.x = 0.02; p.kneeL.x = 0.2; p.ankleL.x = -0.12;
+    p.hipR.x = 0.16; p.kneeR.x = 0.3; p.ankleR.x = -0.15; // правая уходит назад в шаге
+    p.torso.x = 0.08;
+    p.shoulderL.z = 0.25; p.shoulderR.z = -0.25;
+    p.elbowL.x = -0.55; p.elbowR.x = -0.55;
+    p.head.x = 0.06;
+    return p;
+  });
+
+  const keys = [[0, gather], [0.2, flick], [0.38, land], [0.6, recovery]];
+  const t = Math.min(Math.max(time, 0), 0.6);
+  for (let i = 0; i < keys.length - 1; i++) {
+    const [t0, p0] = keys[i];
+    const [t1, p1] = keys[i + 1];
+    if (t >= t0 && t <= t1) {
+      return lerpPose(p0, p1, smoothstep((t - t0) / (t1 - t0)));
+    }
+  }
+  return recovery;
+}
+
+/**
+ * Марсельская рулетка (переработана): присед с закручиванием корпуса против
+ * вращения, мяч прикрыт корпусом от соперника; опорная нога — пяточка,
+ * вторая крюком поджата за ней и ведёт мяч вокруг; голова заранее смотрит
+ * на выход; в конце — вышагивание из разворота в спринт. Разворот на 360°
+ * ведёт update через rotation.y корня.
  */
 function sampleRoulette(baseY, time, direction = 1) {
   const d = direction < 0 ? -1 : 1;
   const key = (mutator) => mutator(basePose(baseY));
 
   const crouch = key((p) => {
-    p.hipsY = baseY - 0.09;
-    p.hipL.x = 0.25; p.kneeL.x = 0.7; p.ankleL.x = -0.45;
-    p.hipR.x = 0.25; p.kneeR.x = 0.7; p.ankleR.x = -0.45;
-    p.torso.x = 0.3; p.torso.y = d * 0.35; p.torso.z = d * 0.1;
-    p.shoulderL.z = 0.5; p.shoulderR.z = -0.5;
-    p.elbowL.x = -0.9; p.elbowR.x = -0.9;
-    p.head.x = 0.2; p.head.y = d * 0.55; // взгляд через плечо по вращению
+    p.hipsY = baseY - 0.11;
+    p.hipL.x = -0.05; p.kneeL.x = 0.62; p.ankleL.x = -0.38; p.hipL.z = 0.08; // опорная-пяточка
+    p.hipR.x = 0.42; p.kneeR.x = 0.95; p.ankleR.x = -0.3; p.hipR.z = -0.22;   // крюк поджат, мяч под пяткой
+    p.torso.x = 0.34; p.torso.y = d * 0.42; p.hips.y = -d * 0.14;
+    p.shoulderL.x = -0.5; p.shoulderL.z = 0.55; p.elbowL.x = -1.1;
+    p.shoulderR.x = 0.3; p.shoulderR.z = -0.5; p.elbowR.x = -1.0;
+    p.head.x = 0.22; p.head.y = -d * 0.55; // взгляд через плечо — уже на выходе
     return p;
   });
   const midSpin = key((p) => {
     p.hipsY = baseY - 0.05;
-    p.hipL.x = -0.3; p.kneeL.x = 0.35; p.ankleL.x = -0.1;
-    p.hipR.x = 0.35; p.kneeR.x = 0.85; p.ankleR.x = -0.4; // поджата, мяч под пяткой
-    p.torso.x = 0.18; p.torso.y = -d * 0.3;
-    p.shoulderL.z = 0.65; p.shoulderR.z = -0.65;
-    p.elbowL.x = -0.7; p.elbowR.x = -0.7;
-    p.head.y = d * 0.35;
+    p.hipL.x = -0.38; p.kneeL.x = 0.3; p.ankleL.x = -0.1; p.hipL.z = 0.05;
+    p.hipR.x = 0.3; p.kneeR.x = 1.05; p.ankleR.x = -0.35; p.hipR.z = -0.12;
+    p.torso.x = 0.2; p.torso.y = -d * 0.32;
+    p.shoulderL.x = -0.2; p.shoulderL.z = 0.7; p.elbowL.x = -0.7;
+    p.shoulderR.x = 0.15; p.shoulderR.z = -0.7; p.elbowR.x = -0.7;
+    p.head.x = 0.12; p.head.y = -d * 0.3;
     return p;
   });
   const exit = key((p) => {
-    p.hipsY = baseY - 0.02;
-    p.hipL.x = -0.4; p.kneeL.x = 0.3; p.ankleL.x = -0.05;
-    p.hipR.x = 0.3; p.kneeR.x = 0.5; p.ankleR.x = -0.25;
-    p.torso.x = 0.14; p.torso.y = d * 0.18;
-    p.shoulderL.z = 0.35; p.shoulderR.z = -0.35;
-    p.elbowL.x = -0.55; p.elbowR.x = -0.55;
-    p.head.x = 0.08; p.head.y = d * 0.2;
+    p.hipsY = baseY - 0.03;
+    p.hipL.x = -0.72; p.kneeL.x = 0.38; p.ankleL.x = 0.1; p.hipL.z = 0.04;
+    p.hipR.x = 0.34; p.kneeR.x = 0.55; p.ankleR.x = -0.25;
+    p.torso.x = 0.26; p.torso.y = d * 0.12;
+    p.shoulderL.x = -0.7; p.shoulderL.z = 0.4; p.elbowL.x = -0.95;
+    p.shoulderR.x = 0.6; p.shoulderR.z = -0.4; p.elbowR.x = -0.6;
+    p.head.x = 0.1; p.head.y = -d * 0.12;
     return p;
   });
   const recovery = key((p) => {
-    p.hipsY = baseY;
-    p.hipL.x = 0.04; p.kneeL.x = 0.18; p.ankleL.x = -0.12;
-    p.hipR.x = 0.04; p.kneeR.x = 0.18; p.ankleR.x = -0.12;
-    p.torso.x = 0.06;
-    p.shoulderL.z = 0.2; p.shoulderR.z = -0.2;
-    p.elbowL.x = -0.5; p.elbowR.x = -0.5;
-    p.head.x = 0.05;
+    p.hipsY = baseY - 0.01;
+    p.hipL.x = -0.1; p.kneeL.x = 0.3; p.ankleL.x = -0.15;
+    p.hipR.x = 0.08; p.kneeR.x = 0.22; p.ankleR.x = -0.12;
+    p.torso.x = 0.1;
+    p.shoulderL.z = 0.3; p.shoulderR.z = -0.3;
+    p.elbowL.x = -0.55; p.elbowR.x = -0.55;
+    p.head.x = 0.06; p.head.y = 0;
     return p;
   });
 
-  const keys = [[0, crouch], [0.28, midSpin], [0.48, exit], [0.6, recovery]];
-  const t = Math.min(Math.max(time, 0), 0.6);
+  const keys = [[0, crouch], [0.3, midSpin], [0.48, exit], [0.62, recovery]];
+  const t = Math.min(Math.max(time, 0), 0.62);
+  for (let i = 0; i < keys.length - 1; i++) {
+    const [t0, p0] = keys[i];
+    const [t1, p1] = keys[i + 1];
+    if (t >= t0 && t <= t1) {
+      return lerpPose(p0, p1, smoothstep((t - t0) / (t1 - t0)));
+    }
+  }
+  return recovery;
+}
+
+/**
+ * Отбор стоя (апгрейд-5): короткий полуприсед -> выпад: отбирающая нога
+ * (со стороны мяча, direction) резко выпрямляется вперёд низом, таз
+ * проваливается, корпус клюёт в мяч, вторая нога остаётся опорной сзади,
+ * руки работают противовесом -> откат в стойку. Наклон корня вперёд
+ * (rotation.x) ведёт update огибающей.
+ */
+function sampleTackle(baseY, time, direction = 1) {
+  const d = direction < 0 ? -1 : 1;
+  const key = (mutator) => mutator(basePose(baseY));
+  const ext = d > 0 ? 'R' : 'L';
+  const trail = d > 0 ? 'L' : 'R';
+  const out = (side) => (side === 'L' ? 1 : -1);
+  const leg = (p, name, x, knee, ankle, z = 0) => {
+    p[`hip${name}`].x = x; p[`hip${name}`].z = z;
+    p[`knee${name}`].x = knee; p[`ankle${name}`].x = ankle;
+  };
+  const arm = (p, name, x, z, elbow) => {
+    p[`shoulder${name}`].x = x; p[`shoulder${name}`].z = z; p[`elbow${name}`].x = elbow;
+  };
+
+  const plant = key((p) => {
+    p.hipsY = baseY - 0.12;
+    leg(p, ext, 0.05, 0.55, -0.35);
+    leg(p, trail, 0.1, 0.5, -0.32);
+    p.torso.x = 0.3; p.torso.y = -d * 0.1;
+    arm(p, trail, 0.35, out(trail) * 0.45, -0.7);
+    arm(p, ext, -0.3, out(ext) * 0.4, -0.7);
+    p.head.x = 0.3; p.head.y = -d * 0.1; // взгляд в мяч
+    return p;
+  });
+  const poke = key((p) => {
+    p.hipsY = baseY - 0.34;
+    leg(p, ext, -0.72, 0.1, -0.25, out(ext) * 0.06); // нога выпрямлена вперёд низом в мяч
+    leg(p, trail, 0.32, 0.55, -0.3, out(trail) * 0.1); // опорная сзади с присогнутым коленом
+    p.torso.x = 0.5; p.torso.y = -d * 0.2; p.hips.y = d * 0.12;
+    arm(p, trail, 0.65, out(trail) * 0.5, -0.45); // рука сзади — противовес
+    arm(p, ext, -0.75, out(ext) * 0.35, -0.95);   // рука вперёд к мячу
+    p.head.x = 0.34; p.head.y = -d * 0.1;
+    return p;
+  });
+  const hold = key((p) => {
+    p.hipsY = baseY - 0.3;
+    leg(p, ext, -0.62, 0.28, -0.2, out(ext) * 0.05);
+    leg(p, trail, 0.26, 0.5, -0.28, out(trail) * 0.08);
+    p.torso.x = 0.44; p.torso.y = -d * 0.14;
+    arm(p, trail, 0.55, out(trail) * 0.45, -0.6);
+    arm(p, ext, -0.6, out(ext) * 0.35, -0.85);
+    p.head.x = 0.28;
+    return p;
+  });
+  const recovery = key((p) => {
+    p.hipsY = baseY - 0.04;
+    leg(p, ext, -0.15, 0.3, -0.15);
+    leg(p, trail, 0.05, 0.22, -0.12);
+    p.torso.x = 0.12; p.torso.y = -d * 0.04;
+    arm(p, 'L', 0.05, 0.28, -0.55);
+    arm(p, 'R', -0.05, -0.28, -0.55);
+    p.head.x = 0.08;
+    return p;
+  });
+
+  const keys = [[0, plant], [0.14, poke], [0.3, hold], [0.55, recovery]];
+  const t = Math.min(Math.max(time, 0), 0.55);
+  for (let i = 0; i < keys.length - 1; i++) {
+    const [t0, p0] = keys[i];
+    const [t1, p1] = keys[i + 1];
+    if (t >= t0 && t <= t1) {
+      return lerpPose(p0, p1, smoothstep((t - t0) / (t1 - t0)));
+    }
+  }
+  return recovery;
+}
+
+/**
+ * Подкат (апгрейд-5): сброс корпуса в полуприсед -> выпрямленная нога
+ * (direction: +1 правая) резко выбрасывается вперёд, таз уходит в землю,
+ * корпус откидывается назад, опорная рука уходит назад подпоркой,
+ * вторая поджатая нога складывается под таз — скольжение на земле ->
+ * удержание (при промахе main продлевает duration на время «на земле»)
+ * -> подъём через колено с отталкиванием рукой -> стойка.
+ * Ключи зависят от duration: выброс всегда к 0.16 с, подъём — последние ~0.3 с.
+ */
+function sampleSlide(baseY, time, duration = 0.85, direction = 1) {
+  const d = direction < 0 ? -1 : 1;
+  const key = (mutator) => mutator(basePose(baseY));
+  const ext = d > 0 ? 'R' : 'L';
+  const trail = d > 0 ? 'L' : 'R';
+  const out = (side) => (side === 'L' ? 1 : -1);
+  const leg = (p, name, x, knee, ankle, z = 0) => {
+    p[`hip${name}`].x = x; p[`hip${name}`].z = z;
+    p[`knee${name}`].x = knee; p[`ankle${name}`].x = ankle;
+  };
+  const arm = (p, name, x, z, elbow) => {
+    p[`shoulder${name}`].x = x; p[`shoulder${name}`].z = z; p[`elbow${name}`].x = elbow;
+  };
+
+  const launch = key((p) => {
+    p.hipsY = baseY - 0.16;
+    leg(p, ext, -0.55, 0.5, -0.35);   // нога уже выбрасывается вперёд
+    leg(p, trail, 0.25, 0.6, -0.35);  // опорная уходит под корпус
+    p.torso.x = 0.38; p.torso.y = -d * 0.12;
+    arm(p, trail, 0.4, out(trail) * 0.4, -0.6);
+    arm(p, ext, -0.45, out(ext) * 0.4, -0.7);
+    p.head.x = 0.3; p.head.y = -d * 0.1;
+    return p;
+  });
+  const slidePose = key((p) => {
+    p.hipsY = baseY - 0.64; // таз на земле
+    leg(p, ext, -1.22, 0.06, -0.35, out(ext) * 0.05);   // выпрямлена вперёд почти горизонталью, носок вверх
+    leg(p, trail, 0.38, 1.65, -0.4, out(trail) * 0.18); // поджата и сложена под таз
+    p.torso.x = -0.34; p.torso.y = d * 0.22; p.hips.y = -d * 0.1; p.hips.z = -d * 0.08;
+    arm(p, trail, 0.95, out(trail) * 0.3, -0.25); // опорная рука назад — подпорка о землю
+    arm(p, ext, -0.55, out(ext) * 0.8, -0.5);     // вторая отведена в сторону для равновесия
+    p.head.x = 0.28; p.head.y = -d * 0.15;        // голова поднята, взгляд на мяч/носителя
+    return p;
+  });
+  const hold = key((p) => {
+    p.hipsY = baseY - 0.58;
+    leg(p, ext, -1.18, 0.1, -0.15, out(ext) * 0.05);
+    leg(p, trail, 0.42, 1.7, -0.35, out(trail) * 0.18);
+    p.torso.x = -0.3; p.torso.y = d * 0.16;
+    arm(p, trail, 0.85, out(trail) * 0.3, -0.45);
+    arm(p, ext, -0.4, out(ext) * 0.7, -0.65);
+    p.head.x = 0.22; p.head.y = -d * 0.3; // голова поворачивается к игре
+    return p;
+  });
+  const getup = key((p) => {
+    p.hipsY = baseY - 0.28;
+    leg(p, ext, -0.3, 1.05, -0.3);   // выпрямленная нога сгибается и встаёт опорной
+    leg(p, trail, 0.15, 0.85, -0.25);
+    p.torso.x = 0.42; p.torso.y = -d * 0.08;
+    arm(p, trail, 0.5, out(trail) * 0.35, -0.9); // отталкивание рукой от земли
+    arm(p, ext, -0.5, out(ext) * 0.4, -0.6);
+    p.head.x = 0.18;
+    return p;
+  });
+  const recovery = key((p) => {
+    p.hipsY = baseY - 0.05;
+    leg(p, ext, -0.1, 0.3, -0.15);
+    leg(p, trail, 0.06, 0.22, -0.12);
+    p.torso.x = 0.14;
+    arm(p, 'L', 0.05, 0.3, -0.55);
+    arm(p, 'R', -0.05, -0.3, -0.55);
+    p.head.x = 0.08;
+    return p;
+  });
+
+  const dur = Math.max(0.3, duration);
+  const tLaunchEnd = Math.min(0.16, dur * 0.3);
+  const tHold = Math.max(tLaunchEnd + 0.01, dur - 0.34);
+  const tGetup = Math.max(tHold + 0.01, dur - 0.14);
+  const keys = [[0, launch], [tLaunchEnd, slidePose], [tHold, hold], [tGetup, getup], [dur, recovery]];
+  const t = Math.min(Math.max(time, 0), dur);
+  for (let i = 0; i < keys.length - 1; i++) {
+    const [t0, p0] = keys[i];
+    const [t1, p1] = keys[i + 1];
+    if (t >= t0 && t <= t1) {
+      return lerpPose(p0, p1, smoothstep((t - t0) / Math.max(1e-6, t1 - t0)));
+    }
+  }
+  return recovery;
+}
+
+/**
+ * Спотыкание носителя после подката (апгрейд-5): колено подламывается,
+ * корпус клюёт и скручивается, руки ветряной мельницей ловят равновесие,
+ * голова дёргается -> ковыляющее восстановление в бег.
+ * direction — сторона толчка (+1 толчок вправо от взгляда носителя).
+ */
+function sampleStumble(baseY, time, direction = 1) {
+  const d = direction < 0 ? -1 : 1;
+  const key = (mutator) => mutator(basePose(baseY));
+  const buckle = d > 0 ? 'L' : 'R';
+  const other = d > 0 ? 'R' : 'L';
+  const out = (side) => (side === 'L' ? 1 : -1);
+  const leg = (p, name, x, knee, ankle, z = 0) => {
+    p[`hip${name}`].x = x; p[`hip${name}`].z = z;
+    p[`knee${name}`].x = knee; p[`ankle${name}`].x = ankle;
+  };
+  const arm = (p, name, x, z, elbow) => {
+    p[`shoulder${name}`].x = x; p[`shoulder${name}`].z = z; p[`elbow${name}`].x = elbow;
+  };
+
+  const staggerA = key((p) => {
+    p.hipsY = baseY - 0.14;
+    leg(p, buckle, 0.15, 0.9, -0.35); // колено подламывается
+    leg(p, other, -0.2, 0.35, -0.15);
+    p.torso.x = 0.38; p.torso.y = d * 0.35; p.hips.z = d * 0.12; p.hips.y = -d * 0.15;
+    arm(p, buckle, -1.35, out(buckle) * 0.55, -0.35); // рука взлетает вперёд-вверх
+    arm(p, other, 0.95, out(other) * 0.5, -1.05);     // вторая отмахивает назад
+    p.head.x = -0.22; p.head.y = d * 0.3; // голова дёргается от толчка
+    return p;
+  });
+  const staggerB = key((p) => {
+    p.hipsY = baseY - 0.1;
+    leg(p, buckle, -0.1, 0.4, -0.2);
+    leg(p, other, 0.1, 0.75, -0.3); // теперь подламывается вторая
+    p.torso.x = 0.24; p.torso.y = -d * 0.3; p.hips.z = -d * 0.08;
+    arm(p, buckle, 0.8, out(buckle) * 0.5, -0.9);
+    arm(p, other, -1.15, out(other) * 0.6, -0.4); // мельница в обратную сторону
+    p.head.x = 0.05; p.head.y = -d * 0.2;
+    return p;
+  });
+  const staggerC = key((p) => {
+    p.hipsY = baseY - 0.05;
+    leg(p, buckle, 0.05, 0.3, -0.15);
+    leg(p, other, 0.02, 0.25, -0.12);
+    p.torso.x = 0.16; p.torso.y = -d * 0.1;
+    arm(p, buckle, 0.35, out(buckle) * 0.45, -0.7);
+    arm(p, other, -0.4, out(other) * 0.45, -0.7);
+    p.head.x = 0.12;
+    return p;
+  });
+  const recovery = key((p) => {
+    p.hipsY = baseY - 0.01;
+    leg(p, buckle, 0.02, 0.18, -0.1);
+    leg(p, other, 0.02, 0.18, -0.1);
+    p.torso.x = 0.08;
+    arm(p, 'L', 0.05, 0.25, -0.55);
+    arm(p, 'R', -0.05, -0.25, -0.55);
+    p.head.x = 0.06;
+    return p;
+  });
+
+  // Первый взмах держим до 0.1 с — иначе блендинг входа съедает амплитуду мельницы
+  const keys = [[0, staggerA], [0.1, staggerA], [0.24, staggerB], [0.38, staggerC], [0.5, recovery]];
+  const t = Math.min(Math.max(time, 0), 0.5);
   for (let i = 0; i < keys.length - 1; i++) {
     const [t0, p0] = keys[i];
     const [t1, p1] = keys[i + 1];
@@ -548,7 +837,8 @@ export class AnimationController {
     this._fromPose = null;
     this._turn = null;     // { fromYaw, direction, duration }
     this._dive = null;     // { direction, duration } (TASK 15)
-    this._skill = null;    // { kind, direction, fake, fromYaw, duration } — финты (апгрейд-4)
+    this._skill = null;    // { direction, fake, fromYaw, duration } — финты (апгрейд-4)
+    this._tackleAnim = null; // { kind, direction, fromYaw, duration } — отбор/подкат/спотыкание (апгрейд-5)
 
     this._speed = 0;       // для setSpeed() (TASK 05)
     this._movingLatch = false; // «двигался недавно» — для триггера Stop при плавной остановке
@@ -605,9 +895,26 @@ export class AnimationController {
       this.dive(opts.direction ?? 1);
       return;
     }
+    if (next === 'tackle') {
+      this.tackle(opts.direction ?? 1);
+      return;
+    }
+    if (next === 'slide') {
+      this.slideTackle(opts.direction ?? 1, opts.duration);
+      return;
+    }
+    if (next === 'stumble') {
+      this.stumble(opts.direction ?? 1);
+      return;
+    }
     if (next === this._state && this._blend >= 1) return;
 
+    // Прерванные финты/подкаты не должны оставлять корень повёрнутым
+    if (this._skill && this._joints.root?.rotation) {
+      this._joints.root.rotation.y = this._skill.fromYaw;
+    }
     this._skill = null;
+    this._tackleAnim = null;
     if (this._joints.root?.rotation) {
       this._joints.root.rotation.x = 0;
       this._joints.root.rotation.z = 0;
@@ -657,6 +964,7 @@ export class AnimationController {
     this._blendDuration = ANIMATION_STATES[state].blend;
     this._turn = null;
     this._dive = null;
+    this._tackleAnim = null;
     this._skill = {
       direction: skill.direction < 0 ? -1 : 1,
       fake: !!skill.fake,
@@ -674,14 +982,56 @@ export class AnimationController {
     this._startSkillState('feint', { direction, fake });
   }
 
-  /** Радуга через соперника (апгрейд-4): флик пяткой, подскок, отклонение назад. */
-  rainbow() {
-    this._startSkillState('rainbow', { direction: 1 });
+  /** Радуга через соперника (апгрейд-4): флик пяткой, подскок, отклонение назад. direction — сторона выхода. */
+  rainbow(direction = 1) {
+    this._startSkillState('rainbow', { direction });
   }
 
   /** Марсельская рулетка (апгрейд-4): разворот корня на 360° в сторону direction. */
   roulette(direction = 1) {
     this._startSkillState('roulette', { direction });
+  }
+
+  /** Общий старт анимации отбора/подката/спотыкания (апгрейд-5). */
+  _startTackleAnim(state, { direction = 1, duration } = {}) {
+    this._fromPose = this._snapshot();
+    this._state = state;
+    this._stateTime = 0;
+    this._phase = 0;
+    this._blend = 0;
+    this._blendDuration = ANIMATION_STATES[state].blend;
+    this._turn = null;
+    this._dive = null;
+    this._skill = null;
+    this._tackleAnim = {
+      kind: state,
+      direction: direction < 0 ? -1 : 1,
+      fromYaw: this._joints.root?.rotation?.y ?? 0,
+      duration: duration ?? ANIMATION_STATES[state].duration,
+    };
+    this._onStateChange?.(state);
+  }
+
+  /**
+   * Отбор стоя (апгрейд-5): выпад ногой в мяч. direction: +1 — нога выпад
+   * правой (мяч справа от взгляда игрока), -1 — левой.
+   */
+  tackle(direction = 1) {
+    this._startTackleAnim('tackle', { direction });
+  }
+
+  /**
+   * Подкат (апгрейд-5): выброс ноги, скольжение по земле, подъём.
+   * duration задаёт main по исходу: успех — быстрый подъём, промах —
+   * дольше на земле (рывок + slideDownTime из CONFIG.tackle).
+   */
+  slideTackle(direction = 1, duration = ANIMATION_STATES.slide.duration) {
+    this._startTackleAnim('slide', { direction, duration });
+  }
+
+  /** Спотыкание носителя после подката (апгрейд-5): руки-мельница, подлом колен. */
+  stumble(direction = 1) {
+    this._startTackleAnim('stumble', { direction });
   }
 
   /** Поворот на месте на 180° (direction: 1 — влево по часовой? знак yaw). */
@@ -720,10 +1070,11 @@ export class AnimationController {
       desired = metersPerSecond < 5.2 ? 'run' : 'sprint';
     }
 
-    // Замах удара и финты не прерываем локомоцией: скорость запоминаем,
+    // Замах удара, финты и отборы не прерываем локомоцией: скорость запоминаем,
     // состояние само вернётся к бегу/покою по истечении duration.
     if (this._state === 'shoot' || this._state === 'dive'
-      || this._state === 'feint' || this._state === 'rainbow' || this._state === 'roulette') return;
+      || this._state === 'feint' || this._state === 'rainbow' || this._state === 'roulette'
+      || this._state === 'tackle' || this._state === 'slide' || this._state === 'stumble') return;
 
     // main.js зовёт setSpeed каждый кадр: повторное то же состояние не трогаем,
     // иначе блендинг перехода перезапускался бы каждый кадр и не завершался.
@@ -747,6 +1098,17 @@ export class AnimationController {
         const progress = Math.min(1, this._stateTime / ANIMATION_STATES.turn.duration);
         return sampleTurn(this._baseHipsY, progress);
       }
+      case 'tackle':
+        return sampleTackle(this._baseHipsY, this._stateTime, this._tackleAnim?.direction ?? 1);
+      case 'slide':
+        return sampleSlide(
+          this._baseHipsY,
+          this._stateTime,
+          this._tackleAnim?.duration ?? ANIMATION_STATES.slide.duration,
+          this._tackleAnim?.direction ?? 1,
+        );
+      case 'stumble':
+        return sampleStumble(this._baseHipsY, this._stateTime, this._tackleAnim?.direction ?? 1);
       case 'feint':
         return sampleFeint(this._baseHipsY, this._stateTime, this._skill?.direction ?? 1, this._skill?.fake ?? false);
       case 'rainbow':
@@ -808,25 +1170,55 @@ export class AnimationController {
       }
     }
 
-    // Финты (апгрейд-4): корень ведём по огибающей (наклон/разворот),
-    // по истечении duration — корни в нейтраль и возврат к локомоции.
+    // Финты: корень ведём по ключевым огибающим (крен в обманку -> уход,
+    // прогиб радуги, разворот рулетки), по истечении duration — нейтраль и локомоция.
     if ((this._state === 'feint' || this._state === 'rainbow' || this._state === 'roulette') && this._skill && this._joints.root?.rotation) {
       const progress = Math.min(1, this._stateTime / this._skill.duration);
       const root = this._joints.root.rotation;
-      const env = smoothstep(progress / 0.3) * (1 - smoothstep((progress - 0.55) / 0.45));
+      const d = this._skill.direction;
       if (this._state === 'feint') {
-        root.z = this._skill.direction * 0.38 * env;
-        root.y = this._skill.fromYaw + this._skill.direction * 0.3 * env;
+        root.z = d * 0.36 * envKeys(progress, [[0, 0], [0.14, -0.45], [0.36, 1], [0.7, 0.25], [1, 0]]);
+        root.y = this._skill.fromYaw - d * 0.22 * envKeys(progress, [[0, 0], [0.14, -0.5], [0.4, 1], [1, 0]]);
       } else if (this._state === 'rainbow') {
-        root.x = -0.26 * env;
+        root.x = -0.3 * envKeys(progress, [[0, 0], [0.33, 1], [0.65, 0.3], [1, 0]]);
+        root.y = this._skill.fromYaw - d * 0.45 * envKeys(progress, [[0, 0], [0.35, 1], [0.7, 0.35], [1, 0]]);
       } else {
-        root.y = this._skill.fromYaw + this._skill.direction * Math.PI * 2 * easeInOutCubic(progress);
+        const spin = easeInOutCubic(Math.min(1, progress / 0.95));
+        root.y = this._skill.fromYaw + d * Math.PI * 2 * spin;
       }
       if (progress >= 1) {
         root.x = 0;
         root.z = 0;
         root.y = this._skill.fromYaw;
         this._skill = null;
+        const sp = this._speed;
+        this.setState(sp < 0.05 ? 'idle' : sp < 5.2 ? 'run' : 'sprint');
+      }
+    }
+
+    // Отбор/подкат/спотыкание (апгрейд-5): наклон корня по огибающей,
+    // по истечении duration — нейтраль и возврат к локомоции.
+    if ((this._state === 'tackle' || this._state === 'slide' || this._state === 'stumble') && this._tackleAnim && this._joints.root?.rotation) {
+      const progress = Math.min(1, this._stateTime / this._tackleAnim.duration);
+      const root = this._joints.root.rotation;
+      const d = this._tackleAnim.direction;
+      if (this._state === 'tackle') {
+        const env = envKeys(progress, [[0, 0], [0.25, 1], [0.55, 0.55], [1, 0]]);
+        root.x = 0.24 * env;
+        root.z = d * 0.07 * env;
+      } else if (this._state === 'slide') {
+        const env = envKeys(progress, [[0, 0], [0.18, 1], [0.72, 0.85], [1, 0]]);
+        root.z = -d * 0.13 * env;
+        root.x = -0.07 * env;
+      } else {
+        root.z = d * 0.17 * Math.sin(progress * Math.PI * 2.2) * (1 - progress * 0.55);
+        root.x = 0.1 * Math.sin(progress * Math.PI * 2) * (1 - progress);
+      }
+      if (progress >= 1) {
+        root.x = 0;
+        root.z = 0;
+        root.y = this._tackleAnim.fromYaw;
+        this._tackleAnim = null;
         const sp = this._speed;
         this.setState(sp < 0.05 ? 'idle' : sp < 5.2 ? 'run' : 'sprint');
       }
