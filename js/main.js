@@ -719,6 +719,9 @@ async function boot() {
       hero.turning = false;
     }
 
+    // Замах удара обязан доходить до контакта через shot.update: без него pending висит
+    // вечно — анимация shoot играется, мяч отпущен, ведение на паузе, удара нет.
+    hero.shot.update(dt);
     if (!hero.shot.isPending) hero.dribble.update(dt, moved);
     ballPhysics.update(dt);
     cameraController.setTarget(moved.position.x, 0, moved.position.z);
