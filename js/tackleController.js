@@ -54,6 +54,17 @@ export class TackleController {
   }
 
   /**
+   * Потратить кулдаун подката на «свободный» подкат без носителя рядом
+   * (Space без мяча в main): рывок/анимация состоялись, но цели для
+   * разрешения отбора нет. False — подкат ещё на кулдауне.
+   */
+  consumeSlideCooldown() {
+    if (this._cdSlide > 0) return false;
+    this._cdSlide = this._cfg.slideCooldown;
+    return true;
+  }
+
+  /**
    * Попытаться отобрать мяч.
    * @param {'standing'|'slide'} type
    * @param {{tacklerState:object, carrierState:object}} args состояния из movement (position/velocity/facing/speed)

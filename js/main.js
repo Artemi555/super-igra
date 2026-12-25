@@ -44,6 +44,14 @@ export function resolveEscapeAction({ finalVisible = false, paused = false, fini
   return paused ? 'resume' : 'pause';
 }
 
+/**
+ * Действие Space по владению мячом: с мячом (ведение) — удар, без мяча — подкат.
+ * Чистая функция — покрыта тестом spaceAction без запуска игры.
+ */
+export function resolveSpaceAction(hasPossession) {
+  return hasPossession ? 'shoot' : 'slide';
+}
+
 async function boot() {
   const ui = new MatchUI();
   ui.setLoading('Создание сцены и игрового цикла…');
@@ -415,7 +423,7 @@ async function boot() {
           ui.setStatus('Разводка: подбеги к мячу и коснись его (WASD), чтобы начать игру.');
         }
         if (next === MATCH_STATES.IN_PLAY) {
-          ui.setStatus('Матч идёт! Q — сменить игрока · E — пас · Space — удар.');
+          ui.setStatus('Матч идёт! Q — сменить игрока · E — пас · Space — удар с мячом / подкат без мяча.');
         }
         if (next === MATCH_STATES.MATCH_PAUSED) {
           ui.setStatus('Пауза. P — продолжить.');
@@ -566,7 +574,7 @@ async function boot() {
     cameraController.resetView();
     cameraController.setTarget(0, 0, 0);
     ui.setAnimationState('idle');
-    ui.setStatus('Просмотр анимаций: WASD — движение, F/G/R/T — финты, E — отбор, Space — подкат, C — мяч к ноге, Esc — в меню.');
+    ui.setStatus('Просмотр анимаций: WASD — движение, F/G/R/T — финты, E — отбор, Space — удар с мячом / подкат без мяча, C — мяч к ноге, Esc — в меню.');
   }
 
   function exitShowcase() {
@@ -620,7 +628,8 @@ async function boot() {
     const rainbowPressed = snapshot.rainbow && !prevRainbowPressed; prevRainbowPressed = snapshot.rainbow;
     const roulettePressed = snapshot.roulette && !prevRoulettePressed; prevRoulettePressed = snapshot.roulette;
     const tacklePressed = snapshot.pass && !prevPassPressed; prevPassPressed = snapshot.pass;
-    const slidePressed = snapshot.shoot && !prevShootPressed; prevShootPressed = snapshot.shoot;
+    const spacePressed = snapshot.shoot && !prevShootPressed; prevShootPressed = snapshot.shoot;
+    const spaceAction = spacePressed ? resolveSpaceAction(hero.dribble.hasPossession) : null;
     const ballResetPressed = snapshot.passCall && !prevPassCallPressed; prevPassCallPressed = snapshot.passCall;
 
     const setDash = (dx, dz, time) => {
@@ -667,11 +676,15 @@ async function boot() {
         hero.dribble.release();
         ballPhysics.setVelocity({ x: ahead.x * 5.5, y: 0.4, z: ahead.z * 5.5 });
       }
-    } else if (slidePressed) {
+    } else if (spacePressed && spaceAction === 'shoot') {
+      // Как в матче: с мячом Space — удар, без мяча — подкат (ниже).
+      const aim = (inputMove.x !== 0 || inputMove.z !== 0) ? inputMove : ahead;
+      hero.shot.tryShoot(hero.movement.state, aim);
+    } else if (spacePressed && spaceAction === 'slide') {
       hero.animator.slideTackle(legSide, 0.85);
       if (toBallDist > 0.05) setDash(toBallX, toBallZ, 0.32);
       else setDash(ahead.x, ahead.z, 0.32);
-      if (toBallDist > 0.05 && toBallDist < 2.6 && hero.dribble.hasPossession) {
+      if (toBallDist > 0.05 && toBallDist < 2.6) {
         hero.dribble.release();
         ballPhysics.setVelocity({ x: (toBallX / toBallDist) * 6.5, y: 0.3, z: (toBallZ / toBallDist) * 6.5 });
       }
@@ -1094,7 +1107,34 @@ async function boot() {
         return res;
       }
 
-      // Space — удар, E — пас: оба по фронту нажатия, в ручной позе не срабатывают.
+      // Свободный подкат без носителя: Space без мяча всегда даёт подкат —
+      // анимацию и рывок к мячу, даже если чужой носитель вне радиуса
+      // разрешения отбора или его нет (мяч свободный). Кулдаун при этом
+      // тратится честно (consumeSlideCooldown), промах — игрок на земле.
+      function executeFreeSlide(tackler) {
+        if (!tackler.tackle.consumeSlideCooldown()) {
+          return { attempted: false, success: false, reason: 'cooldown' };
+        }
+        const ballPosNow = ballPhysics.getPosition();
+        const state = tackler.lastMoved;
+        const dx = ballPosNow.x - state.position.x;
+        const dz = ballPosNow.z - state.position.z;
+        const dist = Math.hypot(dx, dz);
+        const aheadX = Math.sin(state.facing);
+        const aheadZ = Math.cos(state.facing);
+        const dirX = dist > 0.05 ? dx / dist : aheadX;
+        const dirZ = dist > 0.05 ? dz / dist : aheadZ;
+        const rightX = -Math.cos(state.facing);
+        const rightZ = Math.sin(state.facing);
+        const legSide = (dx * rightX + dz * rightZ) >= 0 ? 1 : -1;
+        tackler.dashTimer = 0.32;
+        tackler.dashDir = { x: dirX, z: dirZ };
+        tackler.animator.slideTackle(legSide, 0.32 + CONFIG.tackle.slideDownTime);
+        tackler.downTimer = Math.max(tackler.downTimer, CONFIG.tackle.slideDownTime);
+        return { attempted: true, success: false, reason: 'free' };
+      }
+
+      // Space — удар с мячом / подкат без мяча, E — пас: оба по фронту нажатия, в ручной позе не срабатывают.
       const shootPressed = snapshot.shoot && !prevShootPressed;
       prevShootPressed = snapshot.shoot;
       const passPressed = snapshot.pass && !prevPassPressed;
@@ -1106,10 +1146,18 @@ async function boot() {
         ? inputMove
         : { x: Math.sin(active.lastMoved.facing), z: Math.cos(active.lastMoved.facing) };
 
+      // Space решает владение ДО удара: с мячом — только удар, без мяча —
+      // только подкат (свободный мяч рядом ударом не перехватывается).
+      const spaceAction = shootPressed ? resolveSpaceAction(active.dribble.hasPossession) : null;
       let shotStarted = false;
-      if (shootPressed && !manualPose && canActWithBall(matchState.state)) {
+      if (spaceAction === 'shoot' && !manualPose && canActWithBall(matchState.state)) {
         shotStarted = active.shot.tryShoot(active.lastMoved, aimDirection).success;
         if (shotStarted) noteShot(active);
+      }
+      if (spaceAction === 'slide' && !manualPose && canActWithBall(matchState.state)) {
+        const carrier = entities.find((e) => e.team !== active.team && e.dribble.hasPossession) ?? null;
+        const res = carrier ? executeTackleAttempt(active, carrier, 'slide') : null;
+        if (!res?.attempted) executeFreeSlide(active);
       }
       if (!shotStarted && (passPressed || passCallPressed) && !manualPose && canActWithBall(matchState.state)) {
         const passResult = active.pass.tryPass(active.lastMoved, aimDirection);
@@ -1130,12 +1178,11 @@ async function boot() {
         }
       }
 
-      // Без мяча: E — отбор стоя, Space — подкат (апгрейд-3)
+      // Без мяча: E — отбор стоя (Space-подкат выполнен выше по spaceAction)
       if (!active.dribble.hasPossession && !manualPose && canActWithBall(matchState.state)) {
         const carrier = entities.find((e) => e.team !== active.team && e.dribble.hasPossession) ?? null;
-        if (carrier) {
-          if (passPressed) executeTackleAttempt(active, carrier, 'standing');
-          else if (shootPressed) executeTackleAttempt(active, carrier, 'slide');
+        if (carrier && passPressed && spaceAction !== 'slide') {
+          executeTackleAttempt(active, carrier, 'standing');
         }
       }
 

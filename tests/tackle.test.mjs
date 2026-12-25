@@ -111,6 +111,16 @@ describe('апгрейд-3 — TackleController: подкат', () => {
     assert.equal(res.success, false);
     assert.equal(res.pokeVelocity, undefined);
   });
+
+  it('consumeSlideCooldown: свободный подкат без носителя тратит кулдаун один раз', () => {
+    const c = new TackleController(ballStub, { ...CONFIG.tackle, rng: () => 0 });
+    assert.equal(c.canTackle('slide'), true);
+    assert.equal(c.consumeSlideCooldown(), true, 'первый свободный подкат состоялся');
+    assert.equal(c.canTackle('slide'), false, 'кулдаун потрачен');
+    assert.equal(c.consumeSlideCooldown(), false, 'повторный подкат на кулдауне запрещён');
+    c.update(CONFIG.tackle.slideCooldown + 0.1);
+    assert.equal(c.consumeSlideCooldown(), true, 'после кулдауна подкат снова доступен');
+  });
 });
 
 describe('апгрейд-3 — намерения отборов в PlayerAI', () => {
