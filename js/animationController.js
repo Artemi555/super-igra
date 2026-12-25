@@ -895,6 +895,18 @@ export class AnimationController {
       this.dive(opts.direction ?? 1);
       return;
     }
+    if (next === 'feint') {
+      this.feint(opts.direction ?? 1, opts.fake ?? false);
+      return;
+    }
+    if (next === 'rainbow') {
+      this.rainbow(opts.direction ?? 1);
+      return;
+    }
+    if (next === 'roulette') {
+      this.roulette(opts.direction ?? 1);
+      return;
+    }
     if (next === 'tackle') {
       this.tackle(opts.direction ?? 1);
       return;

@@ -42,6 +42,8 @@ export class MatchUI {
       exitBtn: root.getElementById('btn-exit-match'),
       titlePanel: root.getElementById('match-title'),
       playBtn: root.getElementById('btn-play'),
+      showcaseBtn: root.getElementById('btn-showcase'),
+      showcaseExitBtn: root.getElementById('btn-showcase-exit'),
     };
 
     this._keyChips = new Map();
@@ -142,6 +144,7 @@ export class MatchUI {
   setAnimationState(state) {
     const labels = {
       idle: 'Покой', run: 'Бег', sprint: 'Спринт', stop: 'Стоп', turn: 'Поворот 180°', shoot: 'Удар', dive: 'Бросок вратаря',
+      feint: 'Финт', rainbow: 'Радуга', roulette: 'Рулетка', tackle: 'Отбор стоя', slide: 'Подкат', stumble: 'Спотыкание',
     };
     if (this._els.animLabel && labels[state]) {
       this._els.animLabel.textContent = labels[state];
@@ -259,6 +262,12 @@ export class MatchUI {
   /** Кнопка «Начать матч» на титульном экране. */
   bindPlay(handler) {
     this._els.playBtn?.addEventListener('click', handler);
+  }
+
+  /** Кнопки режима «Просмотр анимаций»: вход с титульного и выход из панели. */
+  bindShowcaseControls({ onEnter, onExit } = {}) {
+    this._els.showcaseBtn?.addEventListener('click', () => onEnter?.());
+    this._els.showcaseExitBtn?.addEventListener('click', () => onExit?.());
   }
 
   /** Индикатор владения мячом активным игроком (TASK 07, TASK 10) в подсказках управления. */

@@ -78,6 +78,8 @@
     <h2 class="match-final__title" id="title-heading">FOOTBALL SZN</h2>
     <p class="match-title__sub">Матч 5×5: розовые против фиолетовых</p>
     <button class="btn match-final__btn" id="btn-play" type="button">Начать матч</button>
+    <button class="btn match-final__btn match-title__showcase" id="btn-showcase" type="button">🎬 Просмотр анимаций</button>
+    <p class="match-title__showcase-note">Один игрок на чистом поле: бегай, финти, подкатывай — и смотри все анимации крупно.</p>
     <div class="match-pause__keys">
       <p><b>Движение</b><span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> — движение · <span class="kbd">Shift</span> — ускорение</p>
       <p><b>С мячом</b><span class="kbd">E</span>/<span class="kbd">C</span> — пас · <span class="kbd">Space</span> — удар (<span class="kbd">W</span>/<span class="kbd">S</span> — в угол)</p>
@@ -131,8 +133,16 @@
       <button class="anim-btn" type="button" data-anim="turn">Поворот 180°</button>
       <button class="anim-btn" type="button" data-anim="shoot">Удар</button>
       <button class="anim-btn" type="button" data-anim="dive">Бросок</button>
+      <button class="anim-btn" type="button" data-anim="feint">Финт</button>
+      <button class="anim-btn" type="button" data-anim="rainbow">Радуга</button>
+      <button class="anim-btn" type="button" data-anim="roulette">Рулетка</button>
+      <button class="anim-btn" type="button" data-anim="tackle">Отбор</button>
+      <button class="anim-btn" type="button" data-anim="slide">Подкат</button>
+      <button class="anim-btn" type="button" data-anim="stumble">Спотыкание</button>
+      <button class="anim-btn anim-btn--demo showcase-only" id="btn-demo-toggle" type="button">Демо: выкл</button>
+      <button class="anim-btn showcase-only" id="btn-showcase-exit" type="button">← В меню</button>
     </div>
-    <p class="panel__note">Анимация следует за движением. Ручная поза кнопкой — до первого нажатия WASD.</p>
+    <p class="panel__note">Анимация следует за движением. Ручная поза кнопкой — до первого нажатия WASD. В просмотре: F/G/R/T — финты, E — отбор, Space — подкат, C — мяч к ноге.</p>
   </section>
 
   <!-- Подсказки управления / индикатор ввода -->

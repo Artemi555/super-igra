@@ -373,6 +373,30 @@
   box-shadow: 0 0 14px rgba(255, 46, 136, 0.65);
 }
 
+/* Режим «Просмотр анимаций»: чистое поле, один игрок, только панель анимаций */
+.showcase-only {
+  display: none;
+}
+
+body.showcase .brand,
+body.showcase .match-pill,
+body.showcase .panel--status,
+body.showcase .panel--modules,
+body.showcase .controls-hint {
+  display: none;
+}
+
+body.showcase .showcase-only {
+  display: inline-block;
+}
+
+body.showcase .panel--animation {
+  bottom: 12px;
+  border-color: #22d3ee;
+  box-shadow: 5px 5px 0 rgba(255, 46, 136, 0.55);
+  background: rgba(10, 8, 22, 0.88);
+}
+
 .anim-btn--demo.is-active {
   border-color: #22d3ee;
   background: rgba(34, 211, 238, 0.25);

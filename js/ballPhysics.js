@@ -300,6 +300,16 @@ export class BallPhysics {
     this._playerBodies[index].setNextKinematicTranslation({ x, y: 0, z });
   }
 
+  /**
+   * Убрать капсулу игрока под поле (режим просмотра анимаций: невидимые
+   * футболисты не должны толкать мяч). Возврат — обычным setPlayerPose.
+   */
+  hidePlayerPawn(index = 0) {
+    if (!this.ready) return;
+    this.ensurePlayerBodies(index + 1);
+    this._playerBodies[index].setNextKinematicTranslation({ x: 0, y: -10, z: 0 });
+  }
+
   update(dt) {
     if (!this.ready || !(dt > 0)) return;
 

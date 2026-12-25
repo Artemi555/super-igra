@@ -352,7 +352,21 @@ async function boot() {
   // мяч, игроки и ИИ заморожены на расстановке, сцена просто рендерится.
   let atTitle = true;
 
+  // Режим «Просмотр анимаций»: один герой на чистом поле без матча и HUD.
+  // showcase=true — match-системы заморожены (как на титульном), тик onUpdate
+  // ведёт только героя (updateShowcase ниже); Esc/button — выход в меню.
+  let showcase = false;
+  let showcaseDemo = false;
+  let showcaseDemoTimer = 0;
+  let showcaseDemoIndex = 0;
+  let showcaseTurnDirection = 1;
+  let showcaseSide = 1;
+
   function startMatch() {
+    showcase = false;
+    showcaseDemo = false;
+    ui.setDemoEnabled(false);
+    document.body?.classList.remove('showcase');
     atTitle = false;
     clock.reset();
     matchEvents.length = 0;
@@ -448,6 +462,13 @@ async function boot() {
         }
       }
     },
+    // Демо-цикл по всем анимациям — только в режиме просмотра
+    onToggleDemo: () => {
+      if (!showcase) return;
+      showcaseDemo = !showcaseDemo;
+      showcaseDemoTimer = 0; // первый кадр демо — сразу
+      ui.setDemoEnabled(showcaseDemo);
+    },
   });
   ui.setAnimationState('idle');
 
@@ -477,6 +498,218 @@ async function boot() {
     });
   };
   ui.bindBallControls({ onKick: kickBallToGoal, onReset: resetBallNearPlayer });
+
+  // ── Режим «Просмотр анимаций»: один герой, чистое поле, без матча ──
+  // Титульная кнопка прячет всех кроме героя (модели и капсулы), ставит героя
+  // в центр с мячом перед ногами; Esc или кнопка панели возвращают в меню.
+  const SHOWCASE_ANIMS = ['idle', 'run', 'sprint', 'turn', 'feint', 'rainbow', 'roulette', 'tackle', 'slide', 'stumble', 'shoot', 'dive', 'stop'];
+
+  function heroEntity() {
+    return entities.find((entity) => entity.id === 'hero') ?? entities[0];
+  }
+
+  function playShowcaseAnim(state) {
+    const hero = heroEntity();
+    if (!hero) return;
+    if (state === 'idle') {
+      manualPose = false;
+      hero.animator.setState('idle');
+    } else {
+      manualPose = true;
+      if (state === 'turn') {
+        hero.animator.turn(showcaseTurnDirection);
+        showcaseTurnDirection *= -1;
+      } else {
+        hero.animator.setState(state);
+      }
+    }
+    ui.setAnimationState(state);
+  }
+
+  function enterShowcase() {
+    const hero = heroEntity();
+    if (!hero) return;
+    showcase = true;
+    showcaseDemo = false;
+    showcaseDemoTimer = 0;
+    showcaseDemoIndex = 0;
+    showcaseTurnDirection = 1;
+    manualPose = false;
+    ui.setDemoEnabled(false);
+    ui.hideTitle();
+    ui.hideFinal();
+    ui.hidePause();
+    document.body?.classList.add('showcase');
+    switcher.setControlled(hero);
+    for (const entity of entities) {
+      if (entity === hero) {
+        entity.group.visible = true;
+      } else {
+        entity.group.visible = false;
+        ballPhysics.hidePlayerPawn(entity.physicsIndex);
+      }
+    }
+    hero.movement.state.position = { x: 0, z: 0 };
+    hero.movement.state.velocity = { x: 0, z: 0 };
+    hero.movement.state.facing = 0;
+    hero.lastMoved = hero.movement.state;
+    hero.group.position.set(0, 0, 0);
+    hero.group.rotation.set(0, 0, 0);
+    hero.dribble.reset();
+    hero.downTimer = 0;
+    hero.dashTimer = 0;
+    hero.holdingBall = false;
+    hero.turning = false;
+    hero.animator.setState('idle');
+    ballPhysics.setPlayerPose(0, 0, hero.physicsIndex);
+    ballPhysics.reset({ x: 0, y: CONFIG.ball.radius, z: 1.1 });
+    cameraController.resetView();
+    cameraController.setTarget(0, 0, 0);
+    ui.setAnimationState('idle');
+    ui.setStatus('Просмотр анимаций: WASD — движение, F/G/R/T — финты, E — отбор, Space — подкат, C — мяч к ноге, Esc — в меню.');
+  }
+
+  function exitShowcase() {
+    if (!showcase) return;
+    showcase = false;
+    showcaseDemo = false;
+    ui.setDemoEnabled(false);
+    document.body?.classList.remove('showcase');
+    manualPose = false;
+    for (const entity of entities) {
+      entity.group.visible = true;
+      ballPhysics.setPlayerPose(entity.home.x, entity.home.z, entity.physicsIndex);
+    }
+    exitToTitle();
+  }
+
+  ui.bindShowcaseControls({ onEnter: enterShowcase, onExit: exitShowcase });
+
+  // Тик просмотра: движение героя, его аниматор/ведение/физика мяча — и больше никого.
+  function updateShowcase(dt) {
+    const hero = heroEntity();
+    if (!hero) return;
+    const snapshot = playerController.getStateSnapshot();
+    const inputMove = snapshot.move;
+
+    if (manualPose && (inputMove.x !== 0 || inputMove.z !== 0)) {
+      manualPose = false; // WASD вернул управление: поза больше не зафиксирована
+      if (showcaseDemo) {
+        showcaseDemo = false;
+        ui.setDemoEnabled(false);
+      }
+    }
+
+    let move = manualPose ? { x: 0, z: 0 } : inputMove;
+    let sprint = !manualPose && snapshot.sprint;
+    if (hero.downTimer > 0) hero.downTimer -= dt;
+    if (hero.dashTimer > 0) {
+      hero.dashTimer -= dt;
+      if (hero.dashDir) move = hero.dashDir;
+      sprint = true;
+    }
+
+    // Умения по фронту кнопок: как в матче, но без соперников (мяч — для красоты)
+    const facing = hero.movement.state.facing;
+    const ahead = { x: Math.sin(facing), z: Math.cos(facing) };
+    const right = { x: -Math.cos(facing), z: Math.sin(facing) };
+    const latInput = inputMove.x * right.x + inputMove.z * right.z;
+    const skillSide = Math.abs(latInput) > 0.1 ? Math.sign(latInput) : showcaseSide;
+    const skillPressed = snapshot.skill && !prevSkillPressed; prevSkillPressed = snapshot.skill;
+    const fakeShotPressed = snapshot.fakeShot && !prevFakeShotPressed; prevFakeShotPressed = snapshot.fakeShot;
+    const rainbowPressed = snapshot.rainbow && !prevRainbowPressed; prevRainbowPressed = snapshot.rainbow;
+    const roulettePressed = snapshot.roulette && !prevRoulettePressed; prevRoulettePressed = snapshot.roulette;
+    const tacklePressed = snapshot.pass && !prevPassPressed; prevPassPressed = snapshot.pass;
+    const slidePressed = snapshot.shoot && !prevShootPressed; prevShootPressed = snapshot.shoot;
+    const ballResetPressed = snapshot.passCall && !prevPassCallPressed; prevPassCallPressed = snapshot.passCall;
+
+    const setDash = (dx, dz, time) => {
+      const len = Math.hypot(dx, dz) || 1;
+      hero.dashDir = { x: dx / len, z: dz / len };
+      hero.dashTimer = time;
+    };
+    const ballPos = ballPhysics.getPosition();
+    const toBallX = ballPos.x - hero.movement.state.position.x;
+    const toBallZ = ballPos.z - hero.movement.state.position.z;
+    const toBallDist = Math.hypot(toBallX, toBallZ);
+    const legSide = (toBallX * right.x + toBallZ * right.z) >= 0 ? 1 : -1;
+
+    if (ballResetPressed) {
+      hero.dribble.release();
+      ballPhysics.reset({
+        x: hero.movement.state.position.x + ahead.x * 1.1,
+        y: CONFIG.ball.radius,
+        z: hero.movement.state.position.z + ahead.z * 1.1,
+      });
+    } else if (skillPressed || fakeShotPressed) {
+      if (hero.shot.isPending) hero.shot.cancelShot();
+      showcaseSide = skillSide;
+      hero.animator.feint(skillSide, fakeShotPressed);
+      setDash(ahead.x * 0.45 + right.x * skillSide * 1.2, ahead.z * 0.45 + right.z * skillSide * 1.2, 0.34);
+    } else if (rainbowPressed) {
+      showcaseSide = skillSide;
+      hero.animator.rainbow(skillSide);
+      if (hero.dribble.hasPossession) hero.dribble.release();
+      ballPhysics.setVelocity({
+        x: -ahead.x * 2.0 + right.x * skillSide * 1.2,
+        y: 5.2,
+        z: -ahead.z * 2.0 + right.z * skillSide * 1.2,
+      });
+      setDash(ahead.x * 0.75 + right.x * skillSide * 0.75, ahead.z * 0.75 + right.z * skillSide * 0.75, 0.45);
+    } else if (roulettePressed) {
+      showcaseSide = skillSide;
+      hero.animator.roulette(skillSide);
+      setDash(ahead.x + right.x * skillSide * 0.35, ahead.z + right.z * skillSide * 0.35, 0.4);
+    } else if (tacklePressed) {
+      hero.animator.tackle(legSide);
+      if (toBallDist > 0.05) setDash(toBallX, toBallZ, 0.18);
+      if (toBallDist < 1.6 && hero.dribble.hasPossession) {
+        hero.dribble.release();
+        ballPhysics.setVelocity({ x: ahead.x * 5.5, y: 0.4, z: ahead.z * 5.5 });
+      }
+    } else if (slidePressed) {
+      hero.animator.slideTackle(legSide, 0.85);
+      if (toBallDist > 0.05) setDash(toBallX, toBallZ, 0.32);
+      else setDash(ahead.x, ahead.z, 0.32);
+      if (toBallDist > 0.05 && toBallDist < 2.6 && hero.dribble.hasPossession) {
+        hero.dribble.release();
+        ballPhysics.setVelocity({ x: (toBallX / toBallDist) * 6.5, y: 0.3, z: (toBallZ / toBallDist) * 6.5 });
+      }
+    }
+
+    // Демо-цикл: все анимации по кругу, пока не тронут WASD
+    if (showcaseDemo) {
+      showcaseDemoTimer -= dt;
+      if (showcaseDemoTimer <= 0) {
+        showcaseDemoTimer = 1.6;
+        const state = SHOWCASE_ANIMS[showcaseDemoIndex % SHOWCASE_ANIMS.length];
+        showcaseDemoIndex += 1;
+        playShowcaseAnim(state);
+      }
+    }
+
+    const moved = hero.movement.update(dt, move, sprint);
+    hero.lastMoved = moved;
+    hero.group.position.set(moved.position.x, 0, moved.position.z);
+    ballPhysics.setPlayerPose(moved.position.x, moved.position.z, hero.physicsIndex);
+
+    if (hero.animator.state === 'turn') {
+      hero.movement.state.facing = hero.group.rotation.y;
+      hero.turning = true;
+    } else {
+      hero.group.rotation.y = moved.facing;
+    }
+    if (!manualPose) hero.animator.setSpeed(moved.speed);
+    hero.animator.update(dt);
+    if (hero.turning && hero.animator.state !== 'turn') {
+      hero.movement.state.facing = hero.group.rotation.y;
+      hero.turning = false;
+    }
+
+    if (!hero.shot.isPending) hero.dribble.update(dt, moved);
+    ballPhysics.update(dt);
+    cameraController.setTarget(moved.position.x, 0, moved.position.z);
+  }
 
   // Игровой шаг: ввод/Q -> движение и ИИ -> модели/капсулы -> камера -> ведение -> пас/удар.
   // Регистрируется ДО BallPhysics: позы игроков уходят в Rapier в этом же кадре.
@@ -1008,9 +1241,12 @@ async function boot() {
 
     // Esc — верхний слой первым (TASK 18): итог матча не закрывается,
     // пауза снимается, в игре Esc открывает паузу. На титульном — ничего.
+    // В просмотре анимаций Esc — выход в меню.
     const escPressed = snapshot.escape && !prevEscapePressed;
     prevEscapePressed = snapshot.escape;
-    if (escPressed && !atTitle) {
+    if (escPressed && showcase) {
+      exitShowcase();
+    } else if (escPressed && !atTitle) {
       const action = resolveEscapeAction({
         finalVisible: ui.finalVisible,
         paused: matchState.isPaused,
@@ -1020,9 +1256,12 @@ async function boot() {
       else if (action === 'pause') matchState.pause();
     }
 
+    // Просмотр анимаций: свой тик только героя (матч-системы заморожены)
+    if (showcase) {
+      updateShowcase(dt);
     // На паузе и на титульном экране мир заморожен: ни часы, ни мяч (BallPhysics
     // — система match), ни ИИ не двигаются; рендер и камера продолжают работать.
-    if (!matchState.isPaused && !atTitle) {
+    } else if (!matchState.isPaused && !atTitle) {
       // Часы идут, пока матч «жив» (TASK 17): Kickoff/InPlay/Goal/Restart.
       // Владение мячом копим по текущему владельцу — для финальной статистики.
       const clockRunning =

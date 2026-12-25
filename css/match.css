@@ -188,6 +188,26 @@
   color: #9a93bd;
 }
 
+/* Вторая кнопка титульного экрана: режим просмотра анимаций */
+.match-title__showcase {
+  margin-top: 10px;
+  background: transparent;
+  color: #22d3ee;
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.55) inset;
+}
+
+.match-title__showcase:hover {
+  background: rgba(34, 211, 238, 0.18);
+  box-shadow: 0 0 0 2px #22d3ee inset, 0 0 16px rgba(34, 211, 238, 0.45);
+}
+
+.match-title__showcase-note {
+  font-size: 12px;
+  color: #9a93bd;
+  margin: 12px auto 0;
+  max-width: 340px;
+}
+
 @media (max-width: 1100px) {
   .match-pill__hint {
     display: none;
